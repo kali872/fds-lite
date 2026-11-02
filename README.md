@@ -101,10 +101,12 @@ Grafana HTTP와 Grafana→PostgreSQL 실제 연결을 검사합니다.
 - Docker socket/daemon 연결 오류: Docker Desktop 또는 Docker Engine을 먼저 실행합니다.
 - 포트 충돌: `.env`의 해당 `*_HOST_PORT`를 바꾸고 `docker compose up -d --wait`를 다시 실행합니다.
 - 서비스가 unhealthy: `docker compose ps`와 `docker compose logs --tail=100 <서비스명>`으로 확인합니다. 로그 공유 전 비밀값을 지우세요.
+- 이미지 다운로드에서 `unexpected EOF`가 발생하면 `docker compose --parallel 1 pull`로 재시도합니다. 이번 환경에서 사용한 동일 digest 캐시 대안은 [검증 기록](docs/compose-verification.md)에 정리했습니다.
 - PostgreSQL 초기 계정·비밀번호·DB명은 **빈 볼륨을 처음 생성할 때만** 적용됩니다. 기존 볼륨에서 `.env`만 바꿔도 DB 계정은 변경되지 않습니다.
 - `GRAFANA_DB_PASSWORD` 변경은 PostgreSQL의 `grafana_reader` 비밀번호와 함께 변경해야 합니다.
 - Grafana 관리자 비밀번호도 기존 내부 DB가 있으면 `.env` 변경만으로 재설정되지 않습니다. 기존 값으로 로그인하거나 공식 관리자 재설정 절차를 사용하세요.
 - 초기 DB 생성이 중간에 실패하면 로그와 실제 계정 존재 여부를 먼저 확인합니다. 자동으로 데이터 볼륨을 지우지 마세요.
+- 읽기 전용 계정 초기화를 복구해야 하면 비밀번호 설정을 확인한 뒤 `docker compose exec -T postgres sh -ec 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/01-grafana-reader.sql'`로 재적용할 수 있습니다. 이 SQL은 해당 계정의 비밀번호·권한을 .env 설정에 맞춥니다.
 - `grafana_reader`의 기본 SELECT 권한은 `POSTGRES_USER`가 public 스키마에 만드는 테이블에 적용됩니다. 다른 소유자·스키마를 사용하면 권한을 따로 설정해야 합니다.
 
 ## 협업

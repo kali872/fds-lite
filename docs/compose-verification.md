@@ -14,19 +14,21 @@
 |---|---|
 | `docker compose config --quiet` | 통과 |
 | `python3 -m py_compile scripts/smoke.py` | 통과 |
-| `sh -n infra/postgres/init/01-grafana-reader.sh` | 통과 |
+| 빈 볼륨의 초기화 SQL 및 grafana_reader 자동 생성 | 통과: 별도 테스트 프로젝트에서 최초 기동·계정 로그인 확인 |
 | `.env` Git 제외 확인 | 통과 |
 | `git diff --check` | 통과 |
-| 네 컨테이너 healthy | 미확인: 최초 이미지 다운로드 진행 중 |
-| Kafka·Redis·PostgreSQL 실제 동작 | 미확인: 이미지 다운로드 후 스모크 실행 필요 |
-| Grafana→PostgreSQL 연결 | 미확인: 이미지 다운로드 후 스모크 실행 필요 |
-| 컨테이너 재생성 후 DB 데이터 유지 | 미확인: 아래 절차로 확인 필요 |
+| 네 컨테이너 healthy | 통과: Kafka·Redis·PostgreSQL·Grafana 모두 healthy |
+| Kafka·Redis·PostgreSQL 실제 동작 | 통과: 4파티션 임시 Topic 송수신, 인증 SET/GET, DB 인증 쿼리 |
+| Grafana→PostgreSQL 연결 | 통과: 데이터 소스 health API에서 실제 DB 연결 확인 |
+| 컨테이너 재생성 후 DB 데이터 유지 | 통과: down 후 up, infra_volume_probe의 표식 유지 확인 |
+| 재생성 후 스모크 재실행 | 통과 |
+| 읽기 전용 계정의 앱 소유 테이블 조회 | 통과: grafana_reader로 표식 조회 확인 |
 | 다른 팀원 PC 실행 | 미확인 |
 
 정적 설정 검증 통과는 실제 서비스 기동·연결 성공을 의미하지 않습니다.
 이미지 버전·멀티플랫폼 digest를 고정했지만 AMD64 실제 실행과 보안 스캔을 완료한 것은 아닙니다.
 
-## 다운로드 이후 실행 검증
+## 재실행 방법
 
 저장소 루트에서, `.env`를 준비한 상태로 실행합니다.
 
@@ -37,7 +39,14 @@ python3 scripts/smoke.py
 ```
 
 스모크는 임시 Kafka Topic·Redis 키를 생성·삭제합니다. 데이터 볼륨은 삭제하지 않고 컨테이너도 재시작하지 않습니다.
-통과하면 위 표에 실행 환경과 결과를 갱신합니다. 실행하지 않은 항목은 미확인으로 남깁니다.
+다른 환경에서 실행할 때는 위 표에 실행 환경과 결과를 추가합니다. 실행하지 않은 항목은 미확인으로 남깁니다.
+
+## 이번 실행에서 수정한 사항
+
+- Docker Hub 이미지 다운로드가 `unexpected EOF`로 중단됐습니다. `mirror.gcr.io`에서 같은 멀티플랫폼 digest의 이미지를 받아 캐시한 뒤 원래 Compose 이미지 참조로 정상 실행했습니다. 이미지 내용·Compose의 공식 이미지 참조·Docker 전역 설정은 변경하지 않았습니다.
+- PostgreSQL의 bind mount 셸 초기화 실행에서 `bad interpreter: Permission denied`가 발생했습니다. 실행 파일 권한에 의존하지 않는 `.sql` 초기화와 psql의 환경 변수 읽기로 변경했습니다.
+- 이미 생성된 개발 DB는 지우지 않고 수정 SQL을 재적용했습니다. 이후 별도의 빈 테스트 볼륨에서도 자동 초기화·grafana_reader 로그인을 검증했고, 임시 테스트 컨테이너·네트워크·볼륨만 정리했습니다.
+- 실제 fds-lite 서비스와 네 named volume은 유지합니다. DB의 infra_volume_probe 한 행은 인프라 보존 검증용이며 금융 거래 데이터가 아닙니다.
 
 ## PostgreSQL 볼륨 유지 확인
 
