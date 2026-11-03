@@ -20,7 +20,6 @@
 git clone https://github.com/kali872/fds-lite.git
 cd fds-lite
 git switch develop
-# PR 검토 중에는 git switch feature/compose-infra 로 변경해 실행합니다.
 cp .env.example .env
 ```
 
