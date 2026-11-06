@@ -1,0 +1,8 @@
+lightgbm==4.7.0
+pandas==3.1.1
+numpy==2.4.6
+scikit-learn==1.9.1
+kafka-python==3.0.13
+PyMySQL[rsa]==1.2.3
+redis==6.4.0
+python-dotenv==1.1.1

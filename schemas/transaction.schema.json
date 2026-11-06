@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FDS transaction v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "transaction_id", "step", "sender_account_id", "receiver_account_id", "transaction_type", "amount", "sender_balance_before"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "transaction_id": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,128}$"},
+    "step": {"type": "integer", "minimum": 1, "maximum": 1000000},
+    "sender_account_id": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,128}$"},
+    "receiver_account_id": {"type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,128}$"},
+    "transaction_type": {"enum": ["CASH_IN", "CASH_OUT", "DEBIT", "PAYMENT", "TRANSFER"]},
+    "amount": {"type": "string", "pattern": "^[0-9]{1,16}(\\.[0-9]{1,2})?$"},
+    "sender_balance_before": {"type": "string", "pattern": "^[0-9]{1,16}(\\.[0-9]{1,2})?$"}
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": "1.0",
+  "transaction_id": "demo:1",
+  "step": 1,
+  "sender_account_id": "C00001",
+  "receiver_account_id": "C01001",
+  "transaction_type": "TRANSFER",
+  "amount": "30000.00",
+  "sender_balance_before": "50000.00"
+}

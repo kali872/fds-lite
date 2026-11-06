@@ -1,6 +1,85 @@
 name: fds-lite
 
+x-app: &app
+  image: fds-lite-app:local
+  build: .
+  init: true
+  logging:
+    driver: json-file
+    options:
+      max-size: '10m'
+      max-file: '3'
+  environment: &app-env
+    MYSQL_HOST: mysql
+    MYSQL_PORT: '3306'
+    MYSQL_DATABASE: ${MYSQL_DATABASE:-fds_lite}
+    MYSQL_USER: ${MYSQL_USER:-fds}
+    MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD}
+    REDIS_HOST: redis
+    REDIS_PORT: '6379'
+    REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    KAFKA_TOPIC: ${KAFKA_TOPIC:-fds.transactions.v1}
+    KAFKA_GROUP_ID: ${KAFKA_GROUP_ID:-fds-detectors-v1}
+    KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-4}
+    MODEL_DIR: ${FDS_MODEL_DIR:-/models/current}
+  volumes:
+    - model_data:/models
+    - transaction_data:/data
+  networks: [fds]
+
 services:
+  app:
+    <<: *app
+    profiles: [tools]
+    command: [python, -m, fds.manage, stats]
+
+  db-init:
+    <<: *app
+    command: [python, -m, fds.manage, init-db]
+    restart: 'no'
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  worker:
+    <<: *app
+    profiles: [runtime]
+    command: [python, -m, fds.worker]
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: [CMD, python, -m, fds.health, worker]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  notifier:
+    <<: *app
+    profiles: [runtime]
+    command: [python, -m, fds.notify]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, -m, fds.health, notifier]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    environment:
+      <<: *app-env
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+
   kafka:
     image: apache/kafka:4.1.0@sha256:bff074a5d0051dbc0bbbcd25b045bb1fe84833ec0d3c7c965d1797dd289ec88f
     restart: unless-stopped
@@ -95,6 +174,7 @@ services:
     volumes:
       - grafana_data:/var/lib/grafana
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
     healthcheck:
       test: [CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1:3000/api/health"]
       interval: 10s
@@ -112,3 +192,5 @@ volumes:
   redis_data:
   mysql_data:
   grafana_data:
+  model_data:
+  transaction_data:
