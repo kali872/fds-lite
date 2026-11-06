@@ -1,4 +1,6 @@
-# Compose 검증 기록
+# Compose 검증 기록 (PostgreSQL 사용 당시)
+
+> 아래 기록은 2026-11-02 PostgreSQL 구성의 과거 검증입니다. 현재 MySQL 구성의 실행 방법·검증 결과는 [MySQL 전환 안내](mysql-transition.md)를 확인하세요. 아래 PostgreSQL 명령은 현재 구성에 적용하지 않습니다.
 
 ## 확인 환경
 
