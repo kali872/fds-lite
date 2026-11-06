@@ -48,7 +48,10 @@ class Engine:
                     # Use Redis only if its version matches the locked durable state.
                     cached = self.redis.hgetall(f'fds:account:{tx.sender_account_id}')
                     if cached.get('version') == str(state['state_version']):
-                        cached_history = load_json(cached['history'])
+                        try:
+                            cached_history = load_json(cached['history'])
+                        except (KeyError, ValueError, TypeError):
+                            cached_history = None
                         if cached_history == history:
                             history = cached_history
                     values = feature_values(tx, history)

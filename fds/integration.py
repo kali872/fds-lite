@@ -100,6 +100,11 @@ def main():
         engine.process(obj)
         assert engine.redis.hget('fds:account:'+account+'-recovery', 'version') == '1'
         print('PASS DB-before-Redis crash replay; cache-loss recovery; history counted once', flush=True)
+        engine.redis.hset('fds:account:'+account+'-recovery', 'history', '{broken-json')
+        recovered, _ = engine.process(tx('corrupt-cache', sender=account+'-recovery'))
+        assert recovered['history_count'] == 1
+        assert engine.redis.hget('fds:account:'+account+'-recovery', 'version') == '2'
+        print('PASS corrupt cache ignored and repaired without rejecting valid transaction', flush=True)
 
         try:
             engine.process({**obj, 'amount': '999.00'})

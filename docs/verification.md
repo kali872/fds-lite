@@ -30,6 +30,7 @@
 | Grafana 실제 SQL·프로비저닝 대시보드 | 통과 |
 | DB commit 뒤 Redis 실패 후 재처리 | 이력 이중 반영 없이 복구 |
 | Redis 캐시 유실 | MySQL 상태에서 복구 |
+| Redis 캐시 JSON 손상 | DB 이력으로 처리·복구, 정상 거래를 격리하지 않음 |
 | DB commit 전 모델 연산 실패 | 결과·이력 rollback |
 | 같은 거래 ID·다른 내용 | 거부, 기존 결과 보존 |
 | 잘못된 메시지 | 격리 기록 후 offset 처리 |

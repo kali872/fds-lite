@@ -45,7 +45,10 @@ def main():
                     try:
                         if not isinstance(message.value, bytes):
                             raise InvalidTransaction('empty_message')
-                        obj = json.loads(message.value)
+                        try:
+                            obj = json.loads(message.value)
+                        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                            raise InvalidTransaction('invalid_json') from exc
                         if not isinstance(obj, dict):
                             raise InvalidTransaction('message_must_be_object')
                         if message.key != str(obj.get('sender_account_id', '')).encode():
@@ -53,7 +56,7 @@ def main():
                         result, duplicate = engine.process(obj)
                         LOG.info('transaction=%s decision=%s duplicate=%s', result['transaction_id'],
                                  'REVIEW' if result['final_flag'] else 'PASS', duplicate)
-                    except (InvalidTransaction, json.JSONDecodeError, UnicodeDecodeError):
+                    except InvalidTransaction:
                         # Invalid messages are durably quarantined before their offset is committed.
                         reject(message.topic, message.partition, message.offset, message.value,
                                'invalid_contract_conflict_or_late_step')
