@@ -51,25 +51,29 @@ services:
       retries: 6
     networks: [fds]
 
-  postgres:
-    image: postgres:17.11-alpine@sha256:266d3c257594e195b309ae9d1805e54c788f1d7b375f56bf6c367aac6c917e7b
+  mysql:
+    image: mysql:8.4.11@sha256:6ea90827b1100f8f2ae306a539f86d2c264a26ed435a2a9f75551dd5c3aeb242
     restart: unless-stopped
+    entrypoint: [/bin/bash, /opt/fds/mysql-entrypoint.sh]
+    command: [--character-set-server=utf8mb4, --collation-server=utf8mb4_0900_ai_ci, --default-time-zone=+00:00]
     ports:
-      - "127.0.0.1:${POSTGRES_HOST_PORT:-15432}:5432"
+      - "127.0.0.1:${MYSQL_HOST_PORT:-13306}:3306"
     environment:
-      POSTGRES_DB: ${POSTGRES_DB:-fds_lite}
-      POSTGRES_USER: ${POSTGRES_USER:-fds}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env and set POSTGRES_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-fds_lite}
+      MYSQL_USER: ${MYSQL_USER:-fds}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Copy .env.example to .env and set MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set a separate MYSQL_ROOT_PASSWORD in .env}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Set GRAFANA_DB_PASSWORD in .env}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+      - mysql_data:/var/lib/mysql
+      - ./infra/mysql/init:/opt/fds/mysql-init:ro
+      - ./infra/mysql/entrypoint.sh:/opt/fds/mysql-entrypoint.sh:ro
     healthcheck:
-      test: [CMD-SHELL, 'PGPASSWORD="$$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -Atc "SELECT 1" | grep -qx 1']
+      test: [CMD-SHELL, 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -Nse "SELECT 1" | grep -qx 1']
       interval: 10s
       timeout: 5s
       retries: 6
-      start_period: 20s
+      start_period: 60s
     networks: [fds]
 
   grafana:
@@ -83,10 +87,10 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
-      POSTGRES_DB: ${POSTGRES_DB:-fds_lite}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-fds_lite}
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Set GRAFANA_DB_PASSWORD in .env}
     depends_on:
-      postgres:
+      mysql:
         condition: service_healthy
     volumes:
       - grafana_data:/var/lib/grafana
@@ -106,5 +110,5 @@ networks:
 volumes:
   kafka_data:
   redis_data:
-  postgres_data:
+  mysql_data:
   grafana_data:

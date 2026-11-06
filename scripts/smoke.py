@@ -59,15 +59,15 @@ def get_json(url, username=None, password=None):
 
 def main():
     config = json.loads(compose("config", "--format", "json"))
-    pg_result = compose(
-        "exec", "-T", "postgres", "sh", "-ec",
-        'export PGPASSWORD="$POSTGRES_PASSWORD"; '
-        'exec psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" '
-        '-v ON_ERROR_STOP=1 -Atc "SELECT 1"',
+    db_result = compose(
+        "exec", "-T", "mysql", "sh", "-ec",
+        'export MYSQL_PWD="$MYSQL_PASSWORD"; '
+        'exec mysql --protocol=TCP -h 127.0.0.1 -u "$MYSQL_USER" '
+        '"$MYSQL_DATABASE" -Nse "SELECT 1"',
     )
-    if pg_result != "1":
-        raise RuntimeError("PostgreSQL query returned an unexpected result")
-    print("PASS PostgreSQL authenticated query")
+    if db_result != "1":
+        raise RuntimeError("MySQL query returned an unexpected result")
+    print("PASS MySQL authenticated query")
 
     token = uuid.uuid4().hex
     key = f"fds:infra-smoke:{token}"
@@ -109,12 +109,12 @@ def main():
     print("PASS Grafana HTTP health")
     env = grafana["environment"]
     health = get_json(
-        url + "/api/datasources/uid/fds-postgres/health",
+        url + "/api/datasources/uid/fds-mysql/health",
         env["GF_SECURITY_ADMIN_USER"], env["GF_SECURITY_ADMIN_PASSWORD"],
     )
     if health.get("status") != "OK":
-        raise RuntimeError("Grafana PostgreSQL datasource is not healthy")
-    print("PASS Grafana -> PostgreSQL read-only datasource connection")
+        raise RuntimeError("Grafana MySQL datasource is not healthy")
+    print("PASS Grafana -> MySQL read-only datasource connection")
     print("All infrastructure smoke checks passed.")
 
 
