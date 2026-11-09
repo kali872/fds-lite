@@ -1,7 +1,6 @@
 """Append missing MySQL settings without replacing existing credentials.
 
-For teammates transitioning an existing PostgreSQL .env. No external packages.
-Never prints secret values. Existing .env entries and legacy settings survive.
+No external packages. Never prints secret values.
 """
 import os
 import secrets
@@ -37,12 +36,12 @@ def main():
         print("MySQL settings already exist; nothing changed")
         return
     addition = ("" if original.endswith("\n") else "\n")
-    addition += "\n# MySQL transition: legacy PostgreSQL settings preserved above.\n"
+    addition += "\n# MySQL connection settings\n"
     addition += "".join(f"{key}={value}\n" for key, value in missing.items())
     os.chmod(path, 0o600)
     with path.open("a", encoding="utf-8") as stream:
         stream.write(addition)
-    print("Added MySQL settings; existing values preserved; credentials not displayed")
+    print("Added missing MySQL settings; existing values preserved; credentials not displayed")
 
 
 if __name__ == "__main__":
