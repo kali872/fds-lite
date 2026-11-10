@@ -144,6 +144,8 @@ Grafana HTTP와 Grafana→MySQL 실제 연결을 검사합니다.
 
 ## 협업
 
+C 역할의 Python Redis 연결·검사 방법은 [Redis 연결 안내](docs/redis-connection.md)를 참고하세요.
+
 `feature/* → develop → main` 흐름과 PR 리뷰 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)를 따릅니다.
 비공개 저장소의 현 계정에서는 브랜치 보호가 강제되지 않으므로 `main`/`develop`에 직접 push하지 않습니다.
 
