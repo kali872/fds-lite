@@ -18,7 +18,7 @@ def connection():
 
 
 def initialize():
-    sql = (ROOT/'infra/mysql/schema.sql').read_text()
+    sql = (ROOT/'infra/database/schema.sql').read_text()
     with connection() as conn, conn.cursor() as cur:
         for statement in sql.split(';'):
             if statement.strip():

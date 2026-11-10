@@ -6,7 +6,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY fds ./fds
-COPY infra/mysql/schema.sql ./infra/mysql/schema.sql
+COPY infra/database/schema.sql ./infra/database/schema.sql
 RUN useradd --uid 10001 --create-home fds && mkdir -p /data /models \
     && chown -R fds:fds /app /data /models
 USER fds

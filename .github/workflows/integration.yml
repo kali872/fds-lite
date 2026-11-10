@@ -11,6 +11,16 @@ jobs:
       - run: cp .env.example .env
       - run: docker compose build app
       - run: docker compose up -d --wait --wait-timeout 240 kafka redis mysql grafana
+      - name: Verify Java CLI sample import
+        run: |
+          docker compose --profile manual build api
+          printf '3\n0\n' | docker compose --profile manual run --rm -T api
+          expected=$(awk 'NF { count++ } END { print count + 0 }' infra/API/data/paysim-part-1.txt)
+          actual=$(docker compose exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM TradeData"')
+          if [ "$expected" -eq 0 ] || [ "$actual" != "$expected" ]; then
+            echo "::error::Java CLI TradeData import expected $expected rows, got $actual"
+            exit 1
+          fi
       - run: docker compose run --rm app python -m fds.manage init-db
       - run: docker compose run --rm app python -m fds.demo_data
       - run: docker compose run --rm app python -m fds.train /data/demo.csv --synthetic-demo

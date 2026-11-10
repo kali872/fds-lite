@@ -64,6 +64,19 @@ docker compose run --rm -v "$PWD/data:/input:ro" app \
 학습 시 과거 이력으로 warm-up한 최종 평가와, 빈 상태의 온라인 재생을 구분합니다.
 위 500건 재생은 연결 시연이며 학습에서 보지 않은 거래에 대한 성능 검증을 대신하지 않습니다.
 
+## Java 거래 조회 CLI
+
+Java CLI는 별도 터미널에서 실행합니다.
+
+```bash
+docker compose up -d --wait mysql
+docker compose --profile manual run --rm --build api
+```
+
+메뉴 `1`은 거래 유형으로, `2`는 규칙 플래그로 검색합니다. 메뉴 `3`은 번들 샘플 파일을 한 번에 하나씩 MySQL에 넣습니다. 진행 상태를 DB에 저장하므로 CLI를 다시 실행해도 다음 파일부터 입력합니다.
+
+이 CLI의 샘플은 MySQL `TradeData`로 직접 들어갑니다. 위 LightGBM 데모는 Kafka를 통해 별도의 탐지 결과 테이블과 Grafana 대시보드에 기록합니다. 기존 MySQL 볼륨에서 `TradeData`가 없으면 [테이블 추가 절차](docs/mysql-setup.md#기존-볼륨에-tradedata-추가)를 따릅니다.
+
 ## 검사·워커 확장
 
 ```bash
@@ -95,7 +108,7 @@ python3 scripts/benchmark.py data/demo.csv --rows 500
 - Git, Docker Engine/Desktop, Docker Compose v2 이상 (`docker compose` 명령)
 - 스모크 검증 스크립트: Python 3.9 이상, 추가 패키지 불필요
 - Windows는 WSL2의 Linux 터미널 사용을 권장합니다.
-- 네 이미지 모두 Linux ARM64/AMD64 매니페스트를 확인했습니다. 현재 MySQL 구성의 실제 실행 결과는 [검증 기록](docs/mysql-transition.md#검증-결과)에 기록합니다.
+- 공통 인프라 이미지의 실행 설정은 `compose.yaml`에서 확인할 수 있습니다.
 - 최초 실행에는 이미지 다운로드를 위한 인터넷 연결이 필요합니다.
 - Docker가 실행 중이어야 합니다. 메모리가 부족하면 Docker 메모리 할당을 확인하세요.
 
@@ -110,7 +123,7 @@ cp .env.example .env
 
 `.env`의 다섯 예시 비밀번호를 각자 다른 값으로 변경하세요. MySQL 앱 계정과 root 비밀번호도 다르게 설정합니다. Git에는 `.env.example`만 공유합니다.
 이미 `.env`가 있으면 복사 명령으로 덮어쓰지 마세요. 아래 명령은 저장소 루트에서 실행합니다.
-기존 PostgreSQL 설정을 사용하던 팀원은 먼저 [MySQL 전환 안내](docs/mysql-transition.md)를 따릅니다.
+기존 클론에서 MySQL 환경 변수가 빠졌다면 [MySQL 개발 환경 안내](docs/mysql-setup.md)를 따릅니다.
 
 ```bash
 docker compose config --quiet
@@ -138,14 +151,14 @@ Kafka는 내부·호스트용 advertised listener를 별도로 설정했습니�
 Grafana 로그인은 `.env`의 `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`입니다.
 `Connections → Data sources → FDS MySQL`이 자동 등록되며 읽기 전용 계정을 사용합니다.
 Explore에서 해당 데이터 소스를 고르고 Code 모드로 `SELECT 1 AS infra_ready`를 실행할 수 있습니다.
-아직 거래 테이블·탐지 지표가 없으므로 빈 대시보드가 정상입니다.
+모델 워커가 거래를 처리한 뒤 FDS 대시보드에 탐지 결과가 표시됩니다.
 
 ## 구성과 데이터 보존
 
 - Kafka: 단일 노드 KRaft(별도 ZooKeeper 없음), 기본 파티션 4개, 복제 계수 1.
 - Redis: 비밀번호 인증, AOF 저장. 실제 계좌 이력·중복 처리 로직은 아직 없습니다.
 - MySQL 8.4.11: 앱 계정과 별도의 `grafana_reader` 읽기 전용 계정을 초기화합니다. root는 관리용입니다. `MYSQL_DATABASE`에는 영문·숫자·밑줄만 사용합니다.
-- Grafana: MySQL 접속 설정은 파일로 프로비저닝하고 자체 설정은 볼륨에 보존합니다. 이전 FDS PostgreSQL 데이터 소스는 전환 시 제거됩니다.
+- Grafana: MySQL 접속 설정은 파일로 프로비저닝하고 자체 설정은 볼륨에 보존합니다.
 - 이미지 버전과 멀티플랫폼 digest를 고정했습니다. 최신 보안 패치 여부를 보증하는 설정은 아니며 버전 변경 시 재검증합니다.
 - 포트는 모두 `127.0.0.1`에만 공개합니다. Kafka는 개발용 비인증 PLAINTEXT입니다. 공개 서버에 그대로 배포하지 마세요.
 
@@ -186,13 +199,13 @@ Grafana HTTP와 Grafana→MySQL 실제 연결을 검사합니다.
 - Docker socket/daemon 연결 오류: Docker Desktop 또는 Docker Engine을 먼저 실행합니다.
 - 포트 충돌: `.env`의 해당 `*_HOST_PORT`를 바꾸고 `docker compose up -d --wait`를 다시 실행합니다.
 - 서비스가 unhealthy: `docker compose ps`와 `docker compose logs --tail=100 <서비스명>`으로 확인합니다. 로그 공유 전 비밀값을 지우세요.
-- 이미지 다운로드에서 `unexpected EOF`가 발생하면 `docker compose --parallel 1 pull`로 재시도합니다. 이번 환경에서 사용한 동일 digest 캐시 대안은 [검증 기록](docs/compose-verification.md)에 정리했습니다.
+- 이미지 다운로드에서 `unexpected EOF`가 발생하면 `docker compose --parallel 1 pull`로 재시도합니다.
 - MySQL 초기 계정·비밀번호·DB명과 reader 초기화 스크립트는 **빈 mysql_data 볼륨을 처음 생성할 때만** 적용됩니다. 기존 볼륨에서 `.env`만 바꿔도 DB 계정은 변경되지 않습니다.
 - `GRAFANA_DB_PASSWORD` 변경은 MySQL의 `grafana_reader` 비밀번호와 함께 변경해야 합니다.
 - Grafana 관리자 비밀번호도 기존 내부 DB가 있으면 `.env` 변경만으로 재설정되지 않습니다. 기존 값으로 로그인하거나 공식 관리자 재설정 절차를 사용하세요.
 - 초기 DB 생성이 중간에 실패하면 로그와 실제 계정 존재 여부를 먼저 확인합니다. 자동으로 데이터 볼륨을 지우지 마세요.
 - `grafana_reader`에는 `MYSQL_DATABASE` 안의 현재·향후 테이블에 대한 SELECT만 부여합니다. 다른 DB는 별도 권한이 필요합니다.
-- 이전 PostgreSQL 볼륨은 MySQL에서 읽을 수 없습니다. 그대로 보존되며 앱 데이터가 있으면 별도 이관이 필요합니다. 전환 안내를 확인하세요.
+- 이전 PostgreSQL 볼륨은 MySQL에서 읽을 수 없습니다. 그대로 보존되며 앱 데이터가 있으면 별도 이관이 필요합니다.
 
 ## 협업
 
