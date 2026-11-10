@@ -15,7 +15,7 @@ jobs:
         run: |
           docker compose --profile manual build api
           printf '3\n0\n' | docker compose --profile manual run --rm -T api
-          expected=$(awk 'NF { count++ } END { print count + 0 }' infra/API/data/paysim-part-1.txt)
+          expected=$(awk 'NF && !/^[[:space:]]*#/ { count++ } END { print count + 0 }' infra/API/data/paysim-part-1.txt)
           actual=$(docker compose exec -T mysql sh -ec 'MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "SELECT COUNT(*) FROM TradeData"')
           if [ "$expected" -eq 0 ] || [ "$actual" != "$expected" ]; then
             echo "::error::Java CLI TradeData import expected $expected rows, got $actual"
