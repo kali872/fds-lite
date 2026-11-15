@@ -5,7 +5,7 @@
       "detections": [
         {
           "tx_id": "paysim-000001",
-          "risk_score": 0.82,
+          "risk_score": 0.7,
           "threshold": 0.7,
           "is_suspicious": true,
           "model_version": "lightgbm-v1",

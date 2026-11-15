@@ -59,7 +59,7 @@ public class QueryRepository {
     public List<TransactionQueryResult> findSuspicious() {
         return jdbcTemplate.query(
                 SELECT_JOINED + " WHERE d.is_suspicious = TRUE " +
-                        "AND d.risk_score > d.threshold ORDER BY d.processed_at DESC, t.tx_id",
+                        "AND d.risk_score >= d.threshold ORDER BY d.processed_at DESC, t.tx_id",
                 ROW_MAPPER
         );
     }

@@ -2,6 +2,7 @@ package com.fds.dashboard.controller;
 
 import com.fds.dashboard.dto.DashboardRequest;
 import com.fds.dashboard.dto.DataReceipt;
+import com.fds.dashboard.dto.DetectionData;
 import com.fds.dashboard.service.AlertClient;
 import com.fds.dashboard.service.DataService;
 import jakarta.validation.Valid;
@@ -25,6 +26,22 @@ public class DataController {
 
     @PostMapping
     public ResponseEntity<DataReceipt> receive(@Valid @RequestBody DashboardRequest request) {
+        DetectionData detection = request.detection();
+
+        // 위험 점수가 임계값과 같거나 높으면 이상 거래로 판정한다.
+        if (detection.riskScore().compareTo(detection.threshold()) >= 0
+                && !Boolean.TRUE.equals(detection.isSuspicious())) {
+            detection = new DetectionData(
+                    detection.txId(),
+                    detection.riskScore(),
+                    detection.threshold(),
+                    true,
+                    detection.modelVersion(),
+                    detection.processedAt()
+            );
+            request = new DashboardRequest(detection, request.transaction());
+        }
+
         // DataService의 @Transactional 메서드가 반환되면 DB 커밋도 완료된 상태다.
         DataReceipt receipt = dataService.accept(request);
 

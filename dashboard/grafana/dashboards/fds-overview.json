@@ -102,7 +102,7 @@
           "refId": "A",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT COUNT(*) AS suspicious_transactions FROM DetectionData WHERE is_suspicious = TRUE AND risk_score > threshold"
+          "rawSql": "SELECT COUNT(*) AS suspicious_transactions FROM DetectionData WHERE is_suspicious = TRUE AND risk_score >= threshold"
         }
       ],
       "options": {
