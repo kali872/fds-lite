@@ -7,6 +7,7 @@
 입력:  data/raw/paysim.csv
 출력:  data/processed/train.csv, valid.csv, test.csv
        data/processed/redis_dest_counts_until_step378.csv (Redis 초기값)
+       data/processed/labels_test_from_step379.txt (DB 채점용 정답)
 
 하는 일
   1. 정답 힌트가 되는 컬럼은 읽지 않음
@@ -63,6 +64,25 @@ def save_redis_init_counts(df: pd.DataFrame, out_dir: Path) -> None:
     print(f"  {path.name}: 받는 계좌 {len(init):,}개 (Redis 초기값)")
 
 
+def save_db_labels(df: pd.DataFrame, out_dir: Path) -> None:
+    """DB 채점용 정답 파일 (test 구간, 모든 거래 종류).
+
+    형식: 공백으로 구분한 텍스트, 첫 줄은 컬럼 이름
+        tx_id isFraud isFlaggedFraud
+        paysim-v1:5444005 false false
+    tx_id는 거래 JSON 규격과 같은 'paysim-v1:<원본 행 번호>' 형식입니다.
+    """
+    part = df.loc[df["step"] > VALID_END_STEP].sort_values("tx_id")
+    labels = pd.DataFrame({
+        "tx_id": "paysim-v1:" + part["tx_id"].astype(str),
+        "isFraud": np.where(part["isFraud"] == 1, "true", "false"),
+        "isFlaggedFraud": np.where(part["isFlaggedFraud"] == 1, "true", "false"),
+    })
+    path = out_dir / f"labels_test_from_step{VALID_END_STEP + 1}.txt"
+    labels.to_csv(path, sep=" ", index=False)
+    print(f"  {path.name}: 거래 {len(labels):,}건, 사기 {int(part['isFraud'].sum()):,}건 (DB 정답)")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", default="data/raw/paysim.csv")
@@ -87,6 +107,7 @@ def main():
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     save_redis_init_counts(df, out_dir)
+    save_db_labels(df, out_dir)
 
     if not args.all_types:
         df = df[df["type"].isin(FRAUD_TYPES)]

@@ -27,6 +27,7 @@ python services/data/preprocess.py     # 전처리 -> data/processed/에 결과 
 |---|---|
 | `train.csv`, `valid.csv`, `test.csv` | 모델 학습·검증·평가용 데이터 |
 | `redis_dest_counts_until_step378.csv` | test 구간만 재생할 때 Redis에 미리 넣을 받는 계좌별 받은 횟수 (`nameDest`, `count`) |
+| `labels_test_from_step379.txt` | DB 채점용 정답. test 구간(step 379~)의 모든 거래 종류, 공백 구분 텍스트 (`tx_id isFraud isFlaggedFraud`, 값은 `true`/`false`, tx_id는 `paysim-v1:<원본 행 번호>`) |
 
 ## 전처리 결과 컬럼
 
