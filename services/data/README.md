@@ -18,8 +18,15 @@ pip install -r requirements-data.txt
 ```bash
 python services/data/explore.py        # 데이터 살펴보기
 python services/data/explore_dest.py   # 받는 계좌 기록 확인
-python services/data/preprocess.py     # 전처리 -> data/processed/에 train/valid/test.csv 생성
+python services/data/preprocess.py     # 전처리 -> data/processed/에 결과 생성
 ```
+
+생성되는 파일 (`data/processed/`)
+
+| 파일 | 설명 |
+|---|---|
+| `train.csv`, `valid.csv`, `test.csv` | 모델 학습·검증·평가용 데이터 |
+| `redis_dest_counts_until_step378.csv` | test 구간만 재생할 때 Redis에 미리 넣을 받는 계좌별 받은 횟수 (`nameDest`, `count`) |
 
 ## 전처리 결과 컬럼
 
@@ -31,7 +38,7 @@ python services/data/preprocess.py     # 전처리 -> data/processed/에 train/v
 | `amount` | float | 거래 금액 | 모델 입력 |
 | `oldbalanceOrg` | float | 결제 전 보내는 사람 잔액 | 모델 입력 |
 | `amount_ratio` | float | 금액 ÷ 결제 전 잔액 (잔액이 0이면 빈 값) | 모델 입력 |
-| `dest_prev_count` | int | 받는 계좌가 이전 step까지 돈을 받은 횟수 | 모델 입력 |
+| `dest_prev_count` | int | 받는 계좌가 현재 거래 직전까지 돈을 받은 횟수 (현재 거래 제외) | 모델 입력 |
 | `isFraud` | int (0/1) | 사기 여부 | 정답 |
 | `isFlaggedFraud` | int (0/1) | 기존 시스템 표시 | 비교용, 모델 입력 X |
 
@@ -60,4 +67,11 @@ python services/data/preprocess.py     # 전처리 -> data/processed/에 train/v
 
 ## 실시간 처리와 맞춰야 할 것
 
-`dest_prev_count`는 **같은 step의 거래는 세지 않고 이전 step까지만** 셉니다. 실시간 탐지 서버(Redis)에서도 같은 규칙으로 세야 학습 때와 값이 같아집니다. 또한 test 구간만 재생할 경우, 그 이전 step까지의 받은 횟수를 Redis에 미리 넣어 두어야 합니다.
+`dest_prev_count`는 아래 규칙으로 셉니다. 실시간 탐지 서버(Redis)에서도 같은 규칙이어야 학습 때와 값이 같아집니다.
+
+- 순서: step 오름차순, 같은 step 안에서는 원본 행 순서(`tx_id`) 그대로
+- 현재 거래는 세지 않고, 바로 앞 거래까지 셉니다 (같은 step 안의 앞 거래 포함)
+- 받는 계좌(`nameDest`) 기준이며, **모든 거래 종류**(PAYMENT 등 포함)를 셉니다
+- 실시간 처리 순서: Redis에서 현재 횟수 조회 → 판정 → 횟수 +1
+
+test 구간(step 379~)만 재생할 경우, `redis_dest_counts_until_step378.csv`의 값을 Redis에 미리 넣어 두어야 합니다.

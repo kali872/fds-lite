@@ -6,6 +6,7 @@
 
 입력:  data/raw/paysim.csv
 출력:  data/processed/train.csv, valid.csv, test.csv
+       data/processed/redis_dest_counts_until_step378.csv (Redis 초기값)
 
 하는 일
   1. 정답 힌트가 되는 컬럼은 읽지 않음
@@ -37,17 +38,29 @@ OUTPUT_COLUMNS = [
 
 
 def add_dest_prev_count(df: pd.DataFrame) -> pd.DataFrame:
-    """받는 계좌가 '이전 step까지' 돈을 받은 횟수.
+    """받는 계좌가 '현재 거래 직전까지' 돈을 받은 횟수.
 
-    같은 step 안의 거래 순서는 실제 시간 순서가 아닐 수 있어서
-    같은 step의 거래는 세지 않습니다. 실시간 처리(Redis)도 같은 규칙을 써야 해요.
-    가맹점 결제 등 모든 거래 종류를 다 세고 난 뒤에 거래 종류를 거릅니다.
+    순서: step 오름차순, 같은 step 안에서는 원본 행 순서(tx_id) 그대로.
+    현재 거래는 세지 않고, 바로 앞 거래까지 셉니다. (같은 step 안의 앞 거래 포함)
+    실시간 처리(Redis)도 같은 순서로 '조회 -> 판정 -> +1' 하면 값이 같아집니다.
+    가맹점 결제 등 모든 거래 종류를 다 센 뒤에 거래 종류를 거릅니다.
     """
-    per = (df.groupby(["nameDest", "step"]).size().rename("n").reset_index()
-             .sort_values(["nameDest", "step"]))
-    per["dest_prev_count"] = per.groupby("nameDest")["n"].cumsum() - per["n"]
-    return df.merge(per[["nameDest", "step", "dest_prev_count"]],
-                    on=["nameDest", "step"], how="left")
+    df = df.sort_values(["step", "tx_id"], kind="stable")
+    df["dest_prev_count"] = df.groupby("nameDest").cumcount()
+    return df
+
+
+def save_redis_init_counts(df: pd.DataFrame, out_dir: Path) -> None:
+    """test 구간만 재생할 때 Redis에 미리 넣을 값.
+
+    valid 구간 끝(step VALID_END_STEP)까지 받는 계좌별로 받은 횟수를 셉니다.
+    모든 거래 종류를 셉니다.
+    """
+    init = (df.loc[df["step"] <= VALID_END_STEP, "nameDest"]
+              .value_counts().rename_axis("nameDest").reset_index(name="count"))
+    path = out_dir / f"redis_dest_counts_until_step{VALID_END_STEP}.csv"
+    init.to_csv(path, index=False)
+    print(f"  {path.name}: 받는 계좌 {len(init):,}개 (Redis 초기값)")
 
 
 def main():
@@ -71,6 +84,10 @@ def main():
                                   df["amount"] / df["oldbalanceOrg"], np.nan)
     df = add_dest_prev_count(df)
 
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    save_redis_init_counts(df, out_dir)
+
     if not args.all_types:
         df = df[df["type"].isin(FRAUD_TYPES)]
         df["type"] = df["type"].cat.remove_unused_categories()
@@ -85,8 +102,6 @@ def main():
     }
 
     print("4/4 저장하는 중...")
-    out_dir = Path(args.output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
     total = len(df)
     for name, part in splits.items():
         part.to_csv(out_dir / f"{name}.csv", index=False)
