@@ -1,0 +1,3 @@
+# Python 3.9-compatible dependencies for C's Redis connection module.
+redis==6.4.0
+python-dotenv==1.1.1
