@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS TransactionData (
     type            VARCHAR(30) NOT NULL,
     amount          DOUBLE NOT NULL,
     oldbalanceOrg   DOUBLE NOT NULL,
-    amount_ratio    DOUBLE NOT NULL,
+    amount_ratio    DOUBLE NULL,
     orig_tx_count   INT NOT NULL,
     orig_avg_amount DOUBLE NOT NULL,
     PRIMARY KEY (tx_id),

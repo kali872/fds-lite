@@ -34,9 +34,9 @@
           "step": 1,
           "nameOrig": "C123456",
           "type": "TRANSFER",
-          "amount": 30000.0,
+          "amount": 0,
           "oldbalanceOrg": 100000.0,
-          "amount_ratio": 0.3,
+          "amount_ratio": null,
           "orig_tx_count": 3,
           "orig_avg_amount": 70000.0
         },

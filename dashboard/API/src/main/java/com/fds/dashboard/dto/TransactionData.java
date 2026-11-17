@@ -28,7 +28,7 @@ public record TransactionData(
         @NotNull @DecimalMin("0.0") BigDecimal oldbalanceOrg,
 
         @JsonProperty("amount_ratio")
-        @NotNull @DecimalMin("0.0") BigDecimal amountRatio,
+        @DecimalMin("0.0") BigDecimal amountRatio,
 
         @JsonProperty("orig_tx_count")
         @NotNull @PositiveOrZero Integer origTxCount,
