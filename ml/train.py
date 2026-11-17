@@ -1,57 +1,62 @@
-import joblib
-from pathlib import Path
 
+import joblib
+import numpy as np
 import pandas as pd
+
+from pathlib import Path
 from lightgbm import LGBMClassifier
 from sklearn.metrics import (
     classification_report,
     average_precision_score,
     precision_recall_curve,
+    confusion_matrix,
 )
 
 from ml.features import prepare_features
 
 
-def train_model(csv_path):
-    # 1. A파트 전처리 데이터 불러오기
-    df = pd.read_csv(csv_path)
+def train_model(data_dir="data/processed"):
+    data_dir = Path(data_dir)
 
-    # 2. step 기준 시간순 정렬
-    if "step" not in df.columns:
-        raise ValueError("시간순 분리를 위해 step 컬럼이 필요합니다.")
+    # 1. 데이터 불러오기
+    print("1. 데이터 불러오는 중...")
 
-    df = df.sort_values("step").reset_index(drop=True)
+    train_df = pd.read_csv(data_dir / "train.csv")
+    valid_df = pd.read_csv(data_dir / "valid.csv")
 
-    # 3. 학습 특징과 정답 분리
-    X = prepare_features(df)
-    y = df["isFraud"].astype(int)
+    # 2. 데이터 검증
+    if train_df.empty or valid_df.empty:
+        raise ValueError("학습 또는 검증 데이터가 비어 있습니다.")
 
-    # 4. step 단위로 학습/검증/평가 분리
-    steps = sorted(df["step"].unique())
-    if len(steps) < 3:
-        raise ValueError("서로 다른 step이 최소 3개 필요합니다.")
+    if train_df["step"].max() >= valid_df["step"].min():
+        raise ValueError("학습과 검증 데이터의 시간 구간이 겹칩니다.")
 
-    train_end = steps[int(len(steps) * 0.7)]
-    valid_end = steps[int(len(steps) * 0.85)]
+    # 3. 모델 입력 X / 정답 y 분리
+    X_train = prepare_features(train_df)
+    y_train = train_df["isFraud"].astype(int)
 
-    train_mask = df["step"] < train_end
-    valid_mask = (df["step"] >= train_end) & (df["step"] < valid_end)
-    test_mask = df["step"] >= valid_end
+    X_valid = prepare_features(valid_df)
+    y_valid = valid_df["isFraud"].astype(int)
 
-    X_train, y_train = X[train_mask], y[train_mask]
-    X_valid, y_valid = X[valid_mask], y[valid_mask]
-    X_test, y_test = X[test_mask], y[test_mask]
+    if y_train.nunique() != 2 or y_valid.nunique() != 2:
+        raise ValueError(
+            "학습/검증 데이터에 정상과 사기 거래가 모두 필요합니다."
+        )
 
-    # 5. 사기 거래 가중치 계산
-    fraud_count = (y_train == 1).sum()
-    normal_count = (y_train == 0).sum()
+    print(f"학습 데이터: {len(X_train):,}건")
+    print(f"검증 데이터: {len(X_valid):,}건")
 
-    if fraud_count == 0:
-        raise ValueError("학습 데이터에 사기 거래가 없습니다.")
+    # 4. 클래스 불균형 처리
+    fraud_count = int((y_train == 1).sum())
+    normal_count = int((y_train == 0).sum())
 
     scale_pos_weight = normal_count / fraud_count
 
-    # 6. LightGBM 모델 생성
+    print(f"정상 거래: {normal_count:,}건")
+    print(f"사기 거래: {fraud_count:,}건")
+    print(f"사기 가중치: {scale_pos_weight:.2f}")
+
+    # 5. 모델 생성
     model = LGBMClassifier(
         n_estimators=100,
         learning_rate=0.05,
@@ -59,51 +64,82 @@ def train_model(csv_path):
         scale_pos_weight=scale_pos_weight,
         random_state=42,
         verbosity=-1,
+        n_jobs=-1,
     )
 
-    # 7. 모델 학습
-    model.fit(X_train, y_train)
+    # 6. 학습 시작
+    print("\n2. LightGBM 학습 시작...")
 
-    # 8. 검증 데이터에서 판정 임계값 선택
+    model.fit(
+        X_train,
+        y_train,
+        categorical_feature=["type"],
+    )
+
+    print("모델 학습 완료!")
+
+    # 7. 검증 데이터로 예측
+    print("\n3. 검증 데이터 평가 중...")
+
     valid_probs = model.predict_proba(X_valid)[:, 1]
 
-    precision, recall, thresholds = precision_recall_curve(y_valid, valid_probs)
-
-    f1_scores = (
-        2 * precision[:-1] * recall[:-1] / (precision[:-1] + recall[:-1] + 1e-10)
+    # 8. 검증 데이터에서 F1 최대 임계값 선택
+    precision, recall, thresholds = precision_recall_curve(
+        y_valid,
+        valid_probs,
     )
 
-    best_idx = f1_scores.argmax()
+    f1_scores = (
+        2 * precision[:-1] * recall[:-1]
+        / (precision[:-1] + recall[:-1] + 1e-10)
+    )
+
+    best_idx = int(np.argmax(f1_scores))
     best_threshold = float(thresholds[best_idx])
+
+    valid_predictions = (
+        valid_probs >= best_threshold
+    ).astype(int)
 
     print(f"선택된 임계값: {best_threshold:.4f}")
 
-    # 9. 평가 데이터로 최종 성능 확인
-    test_probs = model.predict_proba(X_test)[:, 1]
-    predictions = (test_probs >= best_threshold).astype(int)
+    # 9. 검증 성능 출력
+    print("\n검증 데이터 성능:")
+    print(
+        classification_report(
+            y_valid,
+            valid_predictions,
+            zero_division=0,
+        )
+    )
 
-    print("\n최종 평가 결과")
-    print(classification_report(y_test, predictions, zero_division=0))
+    print("혼동 행렬:")
+    print(confusion_matrix(y_valid, valid_predictions))
 
-    print("Average Precision:", average_precision_score(y_test, test_probs))
+    valid_ap = average_precision_score(
+        y_valid,
+        valid_probs,
+    )
+    print(f"Validation Average Precision: {valid_ap:.4f}")
 
-
-    # 10. 학습된 모델과 임계값 저장
+    # 10. 모델 저장
     model_dir = Path("ml/models")
     model_dir.mkdir(parents=True, exist_ok=True)
+
+    model_path = model_dir / "fraud_model.joblib"
 
     joblib.dump(
         {
             "model": model,
             "threshold": best_threshold,
         },
-        model_dir / "fraud_model.joblib",
+        model_path,
     )
 
-    print("모델 저장 완료!")
+    print(f"\n모델 저장 완료: {model_path}")
 
     return model, best_threshold
 
 
 if __name__ == "__main__":
-    train_model("data/paysim.csv")
+    train_model()
