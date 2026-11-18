@@ -107,135 +107,82 @@ CSV 열은 `nameDest,count`이며 기본 경계는 step 378입니다. 실제 받
 초기 파일에 없는 수신 계좌는 0부터 시작합니다. 이 초기값은 과거 건수만 담으므로
 과거 거래 ID의 중복 목록이나 Kafka 오프셋을 복구하는 자료는 아닙니다.
 
-## 6. DB 기준 복구 방식 (2026-11-17 변경)
-
-처리 순서는 다음으로 변경했습니다.
-
-1. HTTP API 어댑터를 통해 DB에서 기존 tx_id 조회.
-2. 이미 있으면 저장된 판정을 사용하고, 해당 계좌의 **최신** 복구 상태로 Redis 동기화.
-3. 없으면 DB의 최신 계좌 상태를 Redis에 반영하고 특징 계산 및 필요한 모델 판정 수행.
-4. 거래 입력 컬럼·판정 결과·복구 상태를 DB의 **하나의 트랜잭션**으로 저장.
-5. DB에서 확인된 처리 후 누적 횟수로 Redis를 절대값 동기화.
-6. 함수가 성공 반환한 뒤 호출자가 Kafka offset 커밋.
-
-Redis는 더 이상 판정 결과의 원본 저장소가 아닙니다. DB 결과를 먼저 확인하므로
-DB 커밋 직후 워커가 꺼지거나 HTTP 응답이 유실되어도 모델을 다시 호출하지 않습니다.
-재시도 때 횟수를 +1 하지 않고 DB에 저장된 처리 후 횟수를 적용합니다.
-오래된 거래를 재수신할 때에도 DB의 최신 계좌 상태를 사용해 횟수 역행을 방지합니다.
-
-### Python 연결 예시
+## 6. 탐지 담당자 연결 방법
 
 ```python
-from services.state.destination_history import DestinationHistory
 from services.state.redis_client import create_redis_client
+from services.state.destination_history import DestinationHistory
 
 client = create_redis_client()
 try:
     state = DestinationHistory(client, "test379-v1")
-    result = state.process(transaction, predictor.predict, repository)
-    # 여기까지 DB 저장과 Redis 동기화 성공. 이제 이 메시지의 다음 offset을 커밋.
+    result = state.process(transaction, predictor.predict_one)
+    # result를 tx_id 기준으로 MySQL에 중복 없이 저장한 뒤 Kafka offset 커밋.
 finally:
     client.close()
 ```
 
-`repository`는 Java HTTP API를 호출하는 어댑터입니다. 현재 실제 Java API에는
-아래 복구용 기능이 없어 **운영용 HTTP 어댑터는 아직 구현하지 않았습니다.**
-경로를 임의로 만들거나 현재 POST /api/data만으로 복구가 된다고 가정하지 않습니다.
-기존의 process(transaction, predict) 호출은 더 이상 지원하지 않습니다.
+`transaction`은 schema_version, tx_id, step, nameOrig, nameDest, type, amount,
+oldbalanceOrg를 가진 거래 JSON입니다. 금액은 JSON 숫자입니다.
+`predictor.predict_one`은 여기서 새로 구현한 모델이 아니라 담당자가 연결할 콜백입니다.
+이 콜백은 다음 5개만 받습니다.
 
-### DB 담당자와 연결할 인터페이스
+`type, amount, oldbalanceOrg, amount_ratio, dest_prev_count`
 
-Python 인터페이스는 `services/state/durable_processing.py`의 RecoveryRepository입니다.
-아래는 메서드 계약이며 HTTP URL이나 공개 JSON 규격을 확정한 것은 아닙니다.
+- 비율 계산은 거래 JSON만 사용합니다. Redis는 dest_prev_count 조회에 사용합니다.
+- 잔액 0이면 모델 콜백에는 NaN, 저장용 result.features에는 null을 전달합니다.
+- 모델 콜백 반환값은 JSON 직렬화 가능한 판정 결과여야 합니다.
+- TRANSFER/CASH_OUT만 콜백 실행; 나머지는 status=not_evaluated, prediction=null.
+  이는 모델이 정상 판정했다는 뜻이 아닙니다. 모든 종류의 거래가 횟수를 올립니다.
+- Redis에는 현재 거래 직전 횟수로 만든 결과와 갱신한 횟수를 함께 기록합니다.
+  동일 ID/내용 재수신 시 저장된 결과를 반환하므로 MySQL 재저장도 가능합니다.
+- 같은 ID의 내용 변경, 초기값 경계 중복, 계좌별 역순 입력은 거절합니다.
+- 입력 오류 정책은 팀 합의 전입니다. 현재 모듈은 누락·잘못된 타입·음수·비유한
+  숫자 등을 ValueError로 거절하며 횟수를 올리지 않습니다. 격리 토픽 전송은 미구현입니다.
 
-| 메서드 | 필요한 기능 |
-|---|---|
-| get(run_id, tx_id) | 원본 입력·저장된 판정·해당 거래의 복구 상태 조회. 없으면 None |
-| latest(run_id, nameDest) | 해당 실행/수신 계좌의 가장 최근 커밋된 레코드 조회 |
-| save(record) | 입력·판정·이력 상태 원자 저장 후 실제 저장된 레코드 반환 |
+Kafka key=nameDest와 파티션 내 순차 처리가 전제입니다. 실패 거래를 건너뛰고 같은
+계좌의 다음 거래부터 처리하면 안 됩니다. 동일 step은 원본 행 번호 순서를 따릅니다.
+동시 수정 시 WATCH로 재시도하므로 콜백에서 알림 전송/DB 저장 같은 외부 작업을
+실행하지 않습니다. 충돌 횟수 제한이나 연결 오류가 나면 offset을 커밋하지 않고
+같은 거래를 재시도해야 합니다.
 
-내부 record는 transaction, fingerprint, previous_count, result, history를 가집니다.
-이는 Python 내부 전달 구조입니다. DB에는 합의대로 개별 컬럼으로 저장하고,
-조회 응답을 이 구조로 변환하면 됩니다. 기존 판정 결과 JSON의 필드는 바꾸지 않습니다.
+이 모듈의 보장 범위는 단일 Redis 안의 상태입니다. MySQL 저장·Kafka 커밋과의
+통합 트랜잭션은 아닙니다. Redis 상태가 보존된 재시작은 지원하지만 Redis 볼륨 자체를
+잃었을 때의 재생 복구는 별도로 설계해야 합니다. TTL은 없으며 메모리 부족이나 키
+축출로 상태가 사라지지 않게 용량·noeviction 정책을 확인해야 합니다. 처리량과 메모리는
+실제 서버에서 측정해야 하며 Redis Cluster 모드는 지원하지 않습니다.
 
-복구에 필요한 history 항목:
+WATCH 참고: [Redis 공식 트랜잭션 문서](https://redis.io/docs/latest/develop/clients/redis-py/transpipe/).
 
-| 항목 | 의미 |
-|---|---|
-| run_id | 실행 구분값, Redis와 동일하게 사용 |
-| snapshot_sha256 | step 378 초기값 파일의 내용 해시 |
-| nameDest | 수신 계좌 |
-| count | 현재 거래가 반영된 처리 후 누적 횟수 |
-| last_order | [step, 원본 행 번호] |
-| last_tx_id | 마지막 반영 거래 ID |
-
-추가로 원본 입력에 대한 fingerprint와 처리 전 previous_count를 보관합니다.
-입력 변경 여부와 복구 상태의 일관성을 검증하기 위한 값입니다.
-
-save 구현 시 반드시 지킬 조건:
-
-- DB 커밋이 완료된 뒤에만 성공 응답합니다. 롤백 시 입력·결과·상태 모두 없어야 합니다.
-- tx_id 고유키로 중복 INSERT를 거절합니다. 같은 입력이면 get으로 기존 결과를
-  조회해 반환합니다. 다른 입력이면 오류이며 기존 결과를 덮어쓰지 않습니다.
-- 해당 계좌의 최신 count가 previous_count와 같을 때만 다음 상태로 갱신합니다.
-  동일 계좌 동시 처리 충돌은 StateConflict로 변환해 재조회·재계산합니다.
-- 최초 계좌 상태는 등록된 초기값을 기준으로 합니다. 최신 상태는 정렬된 숫자
-  step/원본 행 번호로 판단하고 tx_id 문자열의 사전순을 사용하지 않습니다.
-- run_id와 초기값 해시를 검증합니다. 기존 DB가 tx_id 단독 고유키라면 같은
-  데이터셋의 별도 실험을 덮어쓰지 않도록 실행 구분/조회 정책을 함께 정해야 합니다.
-- 모델 판정 제외 거래도 count 복구에 필요하므로 입력과 이력 상태를 저장합니다.
-  result.status=not_evaluated, prediction=None을 정상 판정(false)과 구분합니다.
-
-HTTP 409를 무조건 성공으로 처리하면 안 됩니다. 중복 ID이면 기존 입력을 조회해
-일치 여부를 검사하고, 계좌 상태 경합이면 재시도합니다. 그 밖의 HTTP/DB 오류와
-Redis 오류가 나면 Kafka offset을 커밋하지 않습니다. Kafka auto commit은 끕니다.
-파티션 내 순차 처리와 Kafka key=nameDest는 그대로 유지합니다. 모델 콜백에는
-알림 전송/DB 저장 같은 외부 부수 효과를 넣지 않습니다.
-
-Redis에는 DB 확인 상태만 저장합니다. 초기값과 계좌 count가 누락되면 DB의 최신
-상태를 통해 복구하지만, 초기 hash까지 없어졌으면 같은 초기 파일을 복원해야 합니다.
-예전 Redis-only 형식의 처리 키는 자동으로 DB 커밋 상태로 간주하지 않고 거절합니다.
-기존 데이터를 임의 삭제하지 않습니다. 초기값만 있는 test379-v1은 그대로 사용 가능합니다.
-
-DB가 Redis보다 최신이면 동기화하고, Redis가 DB보다 앞서거나 상태가 불일치하면
-처리를 중단합니다. Redis TTL은 없고 noeviction/충분한 메모리가 필요합니다.
-Redis Cluster와 계좌별 병렬 처리 성능 최적화는 범위 밖입니다.
-
-## 7. 검증
+## 7. 상태 처리 테스트
 
 ```bash
 .venv/bin/python -m pip install -r requirements-state-test.txt
 .venv/bin/python -m unittest discover -s tests -v
-# Docker/Redis 실행 시
+```
+
+연결 설정 테스트 7개와 상태 처리 테스트 14개입니다. 상태 처리는 fakeredis로 검증하며,
+실제 Redis의 영속성·메모리·성능 검증을 대체하지 않습니다.
+
+실제 Redis 검증은 다음 명령으로 재실행할 수 있습니다. UUID가 붙은 임시 실행에
+샘플 이력을 적재하고 테스트 후 해당 실행의 키만 삭제합니다. 모델은 가짜 콜백입니다.
+
+```bash
 .venv/bin/python -m scripts.verify_destination_state
 ```
 
-현재 테스트 31개: 연결 설정 7개 + 이력·DB 복구 24개.
-fakeredis와 디스크에 실제 커밋하는 **테스트 전용 SQLite DB**로 검증했습니다.
-SQLite는 Java/MySQL을 대체하는 프로젝트 구성 요소가 아니며
-`scripts/state_test_repository.py`는 테스트 외 사용하지 않습니다.
+### 실제 적재 및 검증 결과 (2026-11-16)
 
-주요 검증:
+- `fds-lite-redis-1`에 `test379-v1` 초기값 적재 완료: 계좌 2,321,022개.
+- 이전 거래 합계 5,444,003건. 초기 파일 재적재 시 메타데이터와 이력이 그대로 유지됨.
+- 실제 hash 길이 및 샘플 계좌 횟수 110/107/105 확인.
+- 별도 smoke 실행으로 중복 재수신, 판정 제외 거래 횟수 증가, 재초기화 및 객체 재생성,
+  null/NaN 변환, ID 충돌 거절, 모델 오류 후 재시도 검증 통과.
+- smoke 키는 정리했으며 `test379-v1`에는 초기값만 존재하고 처리한 거래는 없음.
+- 검증 시 Redis 전체 메모리 약 155.38 MiB, noeviction, AOF 활성, 쓰기 상태 정상.
+- Redis 서버/볼륨 장애 복구와 Kafka/실제 모델/MySQL 통합은 미검증.
 
-- DB 저장 중 실패 시 결과/이력 롤백, Redis 변경 없음.
-- DB 커밋 후 응답 유실 및 Redis 동기화 실패 시 기존 판정 재사용.
-- 새 DB 연결과 새 워커 객체에서도 저장 결과로 복구.
-- 동기화 후 재수신해도 추가 증가 없음.
-- Redis count 삭제 후 다음 거래 또는 오래된 거래 재수신으로 최신 상태 복원.
-- PAYMENT 등 미평가 거래의 복구, 충돌 ID·역순·초기값 불일치 거절.
-
-2026-11-17 Docker 실행 후 새 DB 우선 방식의 실제 Redis 스모크 검증을 통과했습니다.
-실제 Redis와 임시 SQLite DB, 가짜 모델 콜백으로 중복 재수신·초기값 재적재·결측값,
-DB 커밋 후 응답 유실·기존 판정 재사용·Redis 최신 횟수 복원을 확인했습니다.
-시연용 test379-v1의 초기값 2,321,022개가 유지되고 테스트 키가 정리된 것도 확인했습니다.
-**실제 Java HTTP API/MySQL/LightGBM/Kafka 통합은 아직 미검증입니다.**
-
-### 기존 초기값 적재 기록 (2026-11-16, 이전 방식)
-
-- fds-lite-redis-1에 test379-v1 적재: 계좌 2,321,022개, 합계 5,444,003건.
-- hash 길이와 샘플 계좌 횟수 110/107/105 확인. 시연용 실행에는 테스트 거래를 넣지 않음.
-- 당시 메모리 약 155.38 MiB, noeviction, AOF 활성, 쓰기 정상.
-- 이 기록은 새 DB 우선 방식의 통합 검증 결과가 아닙니다.
-
-이 PC의 기존 Redis만 시작하려면 Docker Desktop 실행 후
-`docker start fds-lite-redis-1`을 사용할 수 있습니다. 기존 .env와 볼륨은 보존합니다.
+이 PC의 루트 `.env`에는 Compose가 요구하는 MySQL 변수가 일부 없어 Compose 전체
+설정 해석이 실패하지만, 기존 `fds-lite-*` 컨테이너들은 실행 중입니다. 기존 Redis만
+다시 시작할 때는 `docker start fds-lite-redis-1`을 사용할 수 있습니다. 이를 해결하려고
+기존 DB 볼륨의 비밀번호를 바꾸거나 `.env`를 예시 파일로 덮어쓰지 않습니다.

@@ -1,6 +1,7 @@
 """Destination counts for the agreed PaySim v1 stream (standalone Redis).
 
-Redis holds only a rebuildable count cache. The DB owns results and checkpoints.
+The predictor callback must have no external side effects: WATCH retries may
+call it again. MySQL delivery and Kafka offset commits belong to the caller.
 """
 
 import hashlib
@@ -61,7 +62,6 @@ class DestinationHistory:
     def __init__(self, client, run_id):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", run_id):
             raise ValueError("run_id must use 1-80 letters, digits, underscores or hyphens")
-        self.run_id = run_id
         self.client = client
         self.prefix = "fds:state:" + run_id
         self.ready_key = self.prefix + ":ready"
@@ -72,64 +72,58 @@ class DestinationHistory:
             raise RuntimeError("Initialize this run before processing transactions")
         return json.loads(raw)
 
-    def _count_key(self, destination):
-        return self.prefix + ":dest:" + hashlib.sha256(destination.encode()).hexdigest()
+    def process(self, tx, predict):
+        """Return durable cached result; count/result/ordering marker commit together.
 
-    def seed_count(self, destination):
+        Keep Kafka partition processing sequential. Per-destination ordering is
+        also checked here; WATCH alone cannot restore reordered input.
+        """
+        validate_transaction(tx)
         metadata = self.metadata()
-        if not self.client.exists(metadata["seed_key"]):
-            raise RuntimeError("Initial history is missing; restore the snapshot first")
-        return int(self.client.hget(metadata["seed_key"], destination) or 0)
+        if tx["step"] <= metadata["through_step"]:
+            raise ValueError("Transaction overlaps the initialized history")
+        fingerprint = hashlib.sha256(encode(tx).encode()).hexdigest()
+        digest = hashlib.sha256(tx["tx_id"].encode()).hexdigest()
+        dest = hashlib.sha256(tx["nameDest"].encode()).hexdigest()
+        done_key = self.prefix + ":done:" + digest
+        count_key = self.prefix + ":dest:" + dest
+        row_number = int(tx["tx_id"].split(":")[1])
+        order = [tx["step"], row_number]
 
-    def read(self, destination):
-        raw = self.client.get(self._count_key(destination))
-        if raw is None:
-            return None
-        state = json.loads(raw)
-        if state.get("source") != "db":
-            raise RuntimeError("Legacy Redis-only state cannot be treated as DB-committed history")
-        return state
-
-    def sync(self, checkpoint):
-        """Apply a DB checkpoint as an absolute count; never increment on replay."""
-        metadata = self.metadata()
-        if checkpoint["run_id"] != self.run_id or checkpoint["snapshot_sha256"] != metadata["sha256"]:
-            raise ValueError("DB checkpoint belongs to a different run or initial snapshot")
-        count = checkpoint["count"]
-        order = checkpoint["last_order"]
-        if type(count) is not int or count < 1 or len(order) != 2 or any(type(n) is not int for n in order):
-            raise ValueError("Invalid DB checkpoint count/order")
-        if order[0] <= metadata["through_step"] or order[1] < 1:
-            raise ValueError("DB checkpoint overlaps the initial snapshot")
-        key = self._count_key(checkpoint["nameDest"])
-        desired = dict(checkpoint, source="db")
         for _ in range(16):
             with self.client.pipeline() as pipe:
                 try:
-                    pipe.watch(key)
-                    raw = pipe.get(key)
-                    if raw is not None:
-                        current = json.loads(raw)
-                        if current.get("source") != "db":
-                            raise RuntimeError("Legacy Redis-only state needs explicit migration")
-                        if current["count"] == count:
-                            if current != desired:
-                                raise ValueError("Conflicting DB checkpoints at the same count")
-                            return current
-                        if current["count"] > count:
-                            if current["last_order"] <= order:
-                                raise ValueError("Checkpoint count/order mismatch")
-                            return current  # An older replay must not undo a newer checkpoint.
-                        if current["last_order"] >= order:
-                            raise ValueError("Checkpoint count/order mismatch")
+                    pipe.watch(done_key, count_key)
+                    cached = pipe.get(done_key)
+                    if cached is not None:
+                        saved = json.loads(cached)
+                        if saved["fingerprint"] != fingerprint:
+                            raise ValueError("Same tx_id has different transaction contents")
+                        return saved["result"]
+                    state = pipe.get(count_key)
+                    if state is None:
+                        previous = int(pipe.hget(metadata["seed_key"], tx["nameDest"]) or 0)
+                    else:
+                        state = json.loads(state)
+                        if order <= state["last_order"]:
+                            raise ValueError("Out-of-order transaction for this destination")
+                        previous = state["count"]
+                    features = make_features(tx, previous)
+                    result = {"tx_id": tx["tx_id"], "features": features,
+                              "status": "not_evaluated", "prediction": None}
+                    if tx["type"] in PREDICT_TYPES:
+                        # tx_id and account IDs are deliberately not model features.
+                        model_features = dict(features)
+                        if model_features["amount_ratio"] is None:
+                            model_features["amount_ratio"] = float("nan")
+                        prediction = predict(model_features)
+                        result.update(status="evaluated", prediction=prediction)
+                    saved = encode({"fingerprint": fingerprint, "result": result})
                     pipe.multi()
-                    pipe.set(key, encode(desired))
+                    pipe.set(count_key, encode({"count": previous + 1, "last_order": order}))
+                    pipe.set(done_key, saved)
                     pipe.execute()
-                    return desired
+                    return result
                 except WatchError:
                     continue
-        raise RuntimeError("Concurrent Redis synchronization; retry without committing Kafka offset")
-
-    def process(self, tx, predict, repository):
-        from .durable_processing import process_transaction
-        return process_transaction(self, tx, predict, repository)
+        raise RuntimeError("Concurrent updates; retry the same transaction without committing its offset")
