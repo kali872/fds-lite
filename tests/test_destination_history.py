@@ -12,6 +12,7 @@ import fakeredis
 
 from services.state.destination_history import DestinationHistory, FEATURE_COLUMNS
 from services.state.init_history import initialize
+from scripts.state_test_repository import TestRepository
 
 
 class DestinationHistoryTests(unittest.TestCase):
@@ -24,6 +25,8 @@ class DestinationHistoryTests(unittest.TestCase):
         self.addCleanup(self.client.close)
         initialize(self.client, self.path, "test")
         self.store = DestinationHistory(self.client, "test")
+        self.repository = TestRepository(Path(self.directory.name) / "recovery.sqlite")
+        self.addCleanup(self.repository.close)
         self.predict = Mock(return_value={"risk_score": 0.8, "is_suspicious": True})
 
     def tx(self, number=10, **overrides):
@@ -34,7 +37,7 @@ class DestinationHistoryTests(unittest.TestCase):
         return value
 
     def process(self, number=10, **overrides):
-        return self.store.process(self.tx(number, **overrides), self.predict)
+        return self.store.process(self.tx(number, **overrides), self.predict, self.repository)
 
     def test_previous_count_excludes_current_and_only_five_features(self):
         result = self.process()
@@ -83,7 +86,7 @@ class DestinationHistoryTests(unittest.TestCase):
         self.process()
         initialize(self.client, self.path, "test")
         restarted = DestinationHistory(self.client, "test")
-        self.assertEqual(restarted.process(self.tx(11), self.predict)["features"]["dest_prev_count"], 8)
+        self.assertEqual(restarted.process(self.tx(11), self.predict, self.repository)["features"]["dest_prev_count"], 8)
 
     def test_different_snapshot_cannot_overwrite_active_run(self):
         self.path.write_text("nameDest,count\nCdest,999\n", encoding="utf-8")
@@ -107,7 +110,7 @@ class DestinationHistoryTests(unittest.TestCase):
 
     def test_uninitialized_run_cannot_process(self):
         with self.assertRaisesRegex(RuntimeError, "Initialize"):
-            DestinationHistory(self.client, "empty").process(self.tx(), self.predict)
+            DestinationHistory(self.client, "empty").process(self.tx(), self.predict, self.repository)
 
     def test_zip_and_duplicate_snapshot_validation(self):
         zipped = Path(self.directory.name) / "counts.zip"
@@ -122,10 +125,10 @@ class DestinationHistoryTests(unittest.TestCase):
         self.assertFalse(self.client.exists("fds:state:duplicate:ready"))
         self.assertEqual(self.client.keys("fds:state:duplicate:seed:*"), [])
 
-    def test_watch_conflict_retries_using_new_count(self):
+    def test_db_conflict_retries_using_new_count(self):
         other = DestinationHistory(self.client, "test")
         def concurrent(features):
-            other.process(self.tx(9), lambda values: {"risk_score": 0.1})
+            other.process(self.tx(9), lambda values: {"risk_score": 0.1}, self.repository)
             return {"risk_score": 0.8}
         calls = []
         def predict(features):
@@ -133,9 +136,99 @@ class DestinationHistoryTests(unittest.TestCase):
             if len(calls) == 1:
                 return concurrent(features)
             return {"risk_score": 0.8}
-        result = self.store.process(self.tx(10), predict)
+        result = self.store.process(self.tx(10), predict, self.repository)
         self.assertEqual(calls, [7, 8])
         self.assertEqual(result["features"]["dest_prev_count"], 8)
+
+    def test_database_failure_rolls_back_result_and_does_not_change_redis(self):
+        self.repository.fail_before_commit = True
+        with self.assertRaisesRegex(RuntimeError, "DB failure"):
+            self.process()
+        self.assertIsNone(self.repository.get("test", "paysim-v1:10"))
+        self.assertIsNone(self.repository.latest("test", "Cdest"))
+        self.assertIsNone(self.store.read("Cdest"))
+        self.repository.fail_before_commit = False
+        self.assertEqual(self.process()["features"]["dest_prev_count"], 7)
+
+    def test_lost_database_response_recovers_without_rerunning_model(self):
+        self.repository.lose_response = True
+        with self.assertRaises(ConnectionError):
+            self.process()
+        self.assertIsNotNone(self.repository.get("test", "paysim-v1:10"))
+        self.assertIsNone(self.store.read("Cdest"))
+        self.repository.lose_response = False
+        self.process()
+        self.predict.assert_called_once()
+        self.assertEqual(self.store.read("Cdest")["count"], 8)
+
+    def test_redis_failure_after_db_commit_recovers_using_committed_result(self):
+        from unittest.mock import patch
+        with patch.object(self.store, "sync", side_effect=ConnectionError("Redis unavailable")):
+            with self.assertRaises(ConnectionError):
+                self.process()
+        self.assertIsNotNone(self.repository.get("test", "paysim-v1:10"))
+        self.assertIsNone(self.store.read("Cdest"))
+        # Reopen a file-backed DB to model a fresh worker, not an in-memory result cache.
+        self.repository.close()
+        self.repository = TestRepository(Path(self.directory.name) / "recovery.sqlite")
+        self.addCleanup(self.repository.close)
+        self.store = DestinationHistory(self.client, "test")
+        result = self.process()
+        self.predict.assert_called_once()
+        self.assertEqual(result["features"]["dest_prev_count"], 7)
+        self.assertEqual(self.store.read("Cdest")["count"], 8)
+
+    def test_retry_after_sync_does_not_increment_again(self):
+        self.process()
+        for _ in range(3):
+            self.process()
+        self.assertEqual(self.store.read("Cdest")["count"], 8)
+        self.predict.assert_called_once()
+
+    def test_missing_redis_count_is_rebuilt_before_next_transaction(self):
+        self.process()
+        self.client.delete(self.store._count_key("Cdest"))
+        self.assertEqual(self.process(11)["features"]["dest_prev_count"], 8)
+        self.assertEqual(self.store.read("Cdest")["count"], 9)
+
+    def test_old_duplicate_restores_latest_checkpoint_and_never_regresses(self):
+        old = self.process(10)
+        self.process(11)
+        self.client.delete(self.store._count_key("Cdest"))
+        self.assertEqual(self.process(10), old)
+        self.assertEqual(self.store.read("Cdest")["count"], 9)
+        self.assertEqual(self.store.read("Cdest")["last_tx_id"], "paysim-v1:11")
+        self.assertEqual(self.predict.call_count, 2)
+
+    def test_recovery_for_unscored_transaction_is_also_durable(self):
+        self.repository.lose_response = True
+        with self.assertRaises(ConnectionError):
+            self.process(type="PAYMENT")
+        self.repository.lose_response = False
+        self.assertEqual(self.process(type="PAYMENT")["status"], "not_evaluated")
+        self.assertEqual(self.store.read("Cdest")["count"], 8)
+        self.predict.assert_not_called()
+
+    def test_inconsistent_cache_ahead_of_database_stops_processing(self):
+        self.process()
+        checkpoint = self.store.read("Cdest")
+        checkpoint.update(count=100, last_order=[400, 100], last_tx_id="paysim-v1:100")
+        self.client.set(self.store._count_key("Cdest"), json.dumps(checkpoint))
+        with self.assertRaisesRegex(RuntimeError, "ahead"):
+            self.process()
+
+    def test_snapshot_mismatch_does_not_update_cache(self):
+        self.process()
+        checkpoint = self.repository.latest("test", "Cdest")["history"]
+        checkpoint["snapshot_sha256"] = "wrong-snapshot"
+        with self.assertRaisesRegex(ValueError, "different run"):
+            self.store.sync(checkpoint)
+
+    def test_missing_initial_hash_does_not_silently_start_at_zero(self):
+        self.client.delete(self.store.metadata()["seed_key"])
+        with self.assertRaisesRegex(RuntimeError, "Initial history is missing"):
+            self.process()
+        self.predict.assert_not_called()
 
 
 if __name__ == "__main__":
