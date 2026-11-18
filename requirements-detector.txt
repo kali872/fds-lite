@@ -1,0 +1,8 @@
+# Python 3.11 environment verified with the shared model.
+-r requirements-state.txt
+lightgbm==4.7.0
+scikit-learn==1.9.1
+pandas==3.1.1
+numpy==2.4.6
+joblib==1.6.0
+kafka-python==3.0.13

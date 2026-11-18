@@ -228,4 +228,5 @@ __marimo__/
 # FDS-Lite ML data and trained models
 ml/data/
 ml/models/
+.venv-detector/
 
