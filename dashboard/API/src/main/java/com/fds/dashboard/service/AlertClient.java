@@ -44,6 +44,7 @@ public class AlertClient {
         SuspiciousAlertRequest alert = new SuspiciousAlertRequest(
                 true,
                 request.detection().processedAt(),
+                request.transaction().txId(),
                 request.transaction().nameOrig(),
                 request.transaction().type()
         );
@@ -77,7 +78,7 @@ public class AlertClient {
             log.warn("Discord alert request was interrupted for tx_id {}",
                     request.detection().txId(), exception);
         } catch (IOException | IllegalArgumentException exception) {
-            // 알림 실패 때문에 이미 저장된 거래 데이터가 다시 전송되거나 중복 처리되지 않도록 한다.
+            // 알림 전송 실패가 이미 저장된 거래의 재전송이나 중복 처리를 유발하지 않도록 한다.
             log.warn("Could not send Discord alert for tx_id {}",
                     request.detection().txId(), exception);
         }

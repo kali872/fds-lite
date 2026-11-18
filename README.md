@@ -3,7 +3,7 @@
 실시간 결제 이상거래 탐지 시스템 — 오픈소스SW실습 팀 프로젝트.
 
 현재 저장소는 로컬 개발용 Kafka·Redis·MySQL·Spring Boot API·Grafana 실행 환경을 제공합니다.
-탐지 모델과 실제 Alert 서비스 연동은 별도 구성 요소이며, 현재 대시보드 API는 탐지 결과와 거래 정보를 받아 저장하고 조회하는 역할을 합니다. Discord 알림 및 Alert 컨테이너 신호 전송은 아직 구현하지 않았습니다.
+대시보드 API는 탐지 결과와 거래 정보를 받아 저장·조회하며, 이상 거래로 판정된 경우 Alert 컨테이너를 통해 Discord 알림을 전송합니다.
 
 ## 준비
 
@@ -70,23 +70,22 @@ API 소스는 `dashboard/API`의 Spring Boot 프로젝트이며 Java 17을 기�
 ```json
 {
   "detection": {
-    "tx_id": "paysim-000001",
-    "risk_score": 0.82,
+    "tx_id": "paysim-v1:3",
+    "risk_score": 0.7,
     "threshold": 0.7,
     "is_suspicious": true,
     "model_version": "lightgbm-v1",
     "processed_at": "2026-11-13T06:00:00Z"
   },
   "transaction": {
-    "tx_id": "paysim-000001",
+    "schema_version": "1.0",
+    "tx_id": "paysim-v1:3",
     "step": 1,
-    "nameOrig": "C123456",
+    "nameOrig": "C1305486145",
+    "nameDest": "C553264065",
     "type": "TRANSFER",
-    "amount": 30000.0,
-    "oldbalanceOrg": 100000.0,
-    "amount_ratio": 0.3,
-    "orig_tx_count": 3,
-    "orig_avg_amount": 20000.0
+    "amount": 181.0,
+    "oldbalanceOrg": 181.0
   }
 }
 ```
@@ -95,9 +94,9 @@ API 소스는 `dashboard/API`의 Spring Boot 프로젝트이며 Java 17을 기�
 
 ### 조회 API
 
-- `GET /api/query/step/{step}` — Step 값으로 조회
+- `GET /api/query/step/{step}` — Step 번호로 조회
 - `GET /api/query/type/{type}` — 거래 유형으로 조회
-- `GET /api/query/suspicious` — `is_suspicious = TRUE`이고 `risk_score > threshold`인 거래 조회
+- `GET /api/query/suspicious` — `is_suspicious = TRUE` 또는 `risk_score >= threshold`인 거래 조회
 
 ### CMD 대화형 조회 메뉴
 
@@ -133,7 +132,7 @@ dashboard\cli\dashboard-cli.cmd http://localhost:18080
 데이터 저장 예시(한 줄 그대로 CMD에 붙여넣기):
 
 ```cmd
-curl.exe -i -X POST http://localhost:18080/api/data -H "Content-Type: application/json" -d "{\"detection\":{\"tx_id\":\"cmd-test-0001\",\"risk_score\":0.82,\"threshold\":0.7,\"is_suspicious\":true,\"model_version\":\"lightgbm-v1\",\"processed_at\":\"2026-11-14T08:00:00Z\"},\"transaction\":{\"tx_id\":\"cmd-test-0001\",\"step\":1,\"nameOrig\":\"C123456\",\"type\":\"TRANSFER\",\"amount\":30000.0,\"oldbalanceOrg\":100000.0,\"amount_ratio\":0.3,\"orig_tx_count\":3,\"orig_avg_amount\":20000.0}}"
+curl.exe -i -X POST http://localhost:18080/api/data -H "Content-Type: application/json" -d "{\"detection\":{\"tx_id\":\"cmd-test-0001\",\"risk_score\":0.82,\"threshold\":0.7,\"is_suspicious\":true,\"model_version\":\"lightgbm-v1\",\"processed_at\":\"2026-11-14T08:00:00Z\"},\"transaction\":{\"schema_version\":\"1.0\",\"tx_id\":\"cmd-test-0001\",\"step\":1,\"nameOrig\":\"C1305486145\",\"nameDest\":\"C553264065\",\"type\":\"TRANSFER\",\"amount\":181.0,\"oldbalanceOrg\":181.0}}"
 ```
 
 성공하면 저장 응답이 반환됩니다. 같은 `tx_id`를 다시 보내면 중복 요청으로 거부됩니다. `cmd-test-0001`은 테스트용 ID이므로 실제 데이터에 사용할 때는 고유한 ID로 바꾸세요.
@@ -148,10 +147,37 @@ curl.exe -i -X POST http://localhost:18080/api/data -H "Content-Type: applicatio
 
 - MySQL 8.4.11은 앱 계정과 별도의 `grafana_reader` 읽기 전용 계정을 사용합니다. `MYSQL_DATABASE`에는 영문·숫자·밑줄만 사용합니다.
 - `DetectionData`에는 탐지 점수·임계값·이상거래 판정·모델 버전·처리 시각을 저장합니다.
-- `TransactionData`에는 거래 식별자·Step·거래 유형·금액 및 모델이 사용하는 파생 특성을 저장합니다.
+- `TransactionData`에는 `schema_version`, `tx_id`, `step`, `nameOrig`, `nameDest`, `type`, `amount`, `oldbalanceOrg`를 저장합니다.
 - 두 테이블은 `tx_id`를 기본 키로 사용하며 API는 동일한 `tx_id`의 두 레코드를 함께 저장합니다.
-- MySQL의 최초 초기화 SQL은 빈 `mysql_data` 볼륨에서만 실행됩니다. 기존 볼륨을 사용하는 경우 API 시작 시 `schema.sql`이 `CREATE TABLE IF NOT EXISTS`로 대시보드 테이블을 준비합니다.
-- 기존 `mysql_data` 볼륨은 유지됩니다. 이 버전은 기존 `TradeData` 테이블을 대시보드 데이터 소스로 사용하지 않습니다.
+- MySQL 초기화 SQL은 비어 있는 `mysql_data` 볼륨에서 최초 실행될 때 적용됩니다. 이미 사용 중인 볼륨에는 초기화 SQL이 다시 실행되지 않습니다.
+- 기존 `mysql_data` 볼륨을 새 거래 데이터 형식으로 전환하려면 아래의 **기존 DB 업데이트** 절차를 실행하세요. 볼륨을 삭제할 필요는 없습니다.
+- 기존 `TradeData` 테이블은 대시보드 데이터 소스로 사용하지 않습니다.
+
+### 기존 DB 업데이트
+
+기존 사용자의 `TransactionData`에는 이전 형식의 `amount_ratio`, `dest_prev_count` 열이 있을 수 있습니다. 새 형식은 `schema_version`, `step`, `nameOrig`, `nameDest`를 사용하므로 기존 볼륨을 사용하는 경우 마이그레이션을 한 번 실행해야 합니다.
+
+**마이그레이션은 기존 거래 행을 삭제하지 않습니다.** 기존 DB에서 복구할 수 없는 `step`, `nameOrig`, `nameDest` 값은 `NULL`로 유지되고 `schema_version`은 `legacy`로 표시됩니다. 새로 입력하는 데이터는 API에서 모든 필드를 검증합니다. 이전 형식의 `amount_ratio`, `dest_prev_count`, `orig_tx_count`, `orig_avg_amount` 열은 제거됩니다. 실행 전에 반드시 DB 백업을 권장합니다.
+
+저장소 루트에서 PowerShell을 열고 다음 순서로 실행합니다.
+
+```powershell
+docker compose stop api
+powershell -ExecutionPolicy Bypass -File .\dashboard\database\update-schema.ps1
+docker compose up -d --build api
+```
+
+마이그레이션 SQL은 `dashboard/database/migrations/002-restore-step-and-account-fields.sql`입니다. 열 존재 여부를 확인해 변경하므로 재실행에도 대응하도록 작성했습니다.
+
+### 실행 후 정답 데이터 입력
+
+최초 MySQL 볼륨 생성 시에는 `03-create-ground-truth-data.sql`이 자동 실행됩니다. 기존 볼륨에서는 이 초기화 파일이 자동으로 재실행되지 않으므로, 정답 데이터를 나중에 추가하려면 아래 명령을 실행합니다.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\dashboard\database\load-ground-truth.ps1
+```
+
+이 명령은 `dashboard/database/init/03-create-ground-truth-data.sql`의 데이터를 `GroundTruthData` 테이블에 입력합니다. SQL은 `INSERT IGNORE`를 사용하므로 이미 존재하는 `tx_id`는 건너뛰고, 아직 없는 `tx_id`만 추가합니다. 따라서 동일한 명령을 다시 실행해도 기존 정답 레이블을 덮어쓰지 않습니다.
 - Redis는 비밀번호 인증과 AOF 저장을 사용합니다. Kafka는 단일 노드 KRaft 구성입니다.
 - Grafana 설정은 `grafana_data` 볼륨에 보존됩니다.
 

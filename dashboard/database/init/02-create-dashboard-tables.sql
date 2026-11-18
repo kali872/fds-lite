@@ -11,15 +11,14 @@ CREATE TABLE IF NOT EXISTS DetectionData (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE TABLE IF NOT EXISTS TransactionData (
-    tx_id           VARCHAR(100) NOT NULL,
-    step            INT NOT NULL,
-    nameOrig        VARCHAR(100) NOT NULL,
-    type            VARCHAR(30) NOT NULL,
-    amount          DOUBLE NOT NULL,
-    oldbalanceOrg   DOUBLE NOT NULL,
-    amount_ratio    DOUBLE NULL,
-    orig_tx_count   INT NOT NULL,
-    orig_avg_amount DOUBLE NOT NULL,
+    schema_version VARCHAR(20) NOT NULL,
+    tx_id          VARCHAR(100) NOT NULL,
+    step           INT NULL,
+    nameOrig       VARCHAR(100) NULL,
+    nameDest       VARCHAR(100) NULL,
+    type           VARCHAR(30) NOT NULL,
+    amount         DOUBLE NOT NULL,
+    oldbalanceOrg  DOUBLE NOT NULL,
     PRIMARY KEY (tx_id),
     INDEX idx_transaction_step (step),
     INDEX idx_transaction_type (type)

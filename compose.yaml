@@ -67,6 +67,7 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
       - ./dashboard/database/init:/opt/fds/mysql-init:ro
+      - ./dashboard/database/migrations:/opt/fds/mysql-migrations:ro
       - ./dashboard/database/entrypoint.sh:/opt/fds/mysql-entrypoint.sh:ro
     healthcheck:
       test: [CMD-SHELL, 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -Nse "SELECT 1" | grep -qx 1']

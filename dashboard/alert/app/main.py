@@ -21,6 +21,7 @@ TYPE_LABELS = {
 class SuspiciousAlert(BaseModel):
     is_suspicious: bool
     processed_at: datetime
+    tx_id: str = Field(min_length=1)
     nameOrig: str = Field(min_length=1)
     type: str = Field(min_length=1)
 
