@@ -58,6 +58,10 @@ def main():
     if args.limit > 0:
         df = df.head(args.limit)
     total = len(df)
+    if total == 0:
+        print(f"전송할 거래가 0건입니다. --start-step({args.start_step}) 값을 확인하세요 "
+              f"(PaySim step 범위: 1~743).", file=sys.stderr)
+        sys.exit(1)
     print(f"전송 대상: {total:,}건")
 
     producer = None if args.dry_run else make_producer(args.bootstrap)
@@ -65,18 +69,29 @@ def main():
         print(f"Kafka: {args.bootstrap} / 토픽: {args.topic} / 속도: "
               f"{'제한 없음' if args.rate <= 0 else f'초당 {args.rate:g}건'}")
 
+    # Kafka 전송은 비동기라서 send()가 끝나도 실제 성공 여부는 나중에 알 수 있음
+    # -> 실패 콜백으로 실패 건수와 첫 오류를 모아 두었다가 마지막에 확인
+    failures = {"count": 0, "first": None}
+
+    def on_error(exc):
+        failures["count"] += 1
+        if failures["first"] is None:
+            failures["first"] = repr(exc)
+
     def send(tx):
         if producer:
             # 키/값을 직접 bytes로 바꿔서 보냄 (kafka-python 3.x serializer 경고 방지)
-            producer.send(args.topic,
-                          key=kafka_key(tx).encode("utf-8"),
-                          value=json.dumps(tx, ensure_ascii=False).encode("utf-8"))
+            future = producer.send(args.topic,
+                                   key=kafka_key(tx).encode("utf-8"),
+                                   value=json.dumps(tx, ensure_ascii=False).encode("utf-8"))
+            future.add_errback(on_error)
         else:
             print(json.dumps(tx, ensure_ascii=False))
 
     interval = 1.0 / args.rate if args.rate > 0 else 0.0
     start = time.perf_counter()
     sent = dup = 0
+    stop_reason = None  # None이면 끝까지 보냄
     try:
         for i, row in enumerate(df.itertuples(index=False), start=1):
             if interval:
@@ -91,18 +106,35 @@ def main():
                 dup += 1
             if not args.dry_run and sent % 10000 == 0:
                 elapsed = time.perf_counter() - start
-                print(f"  {sent:,}/{total:,}건 전송 (초당 {sent / elapsed:,.0f}건)")
+                print(f"  {sent:,}/{total:,}건 요청 (초당 {sent / elapsed:,.0f}건)")
     except KeyboardInterrupt:
-        print("\n중단됨 (Ctrl+C)")
+        stop_reason = "중단됨 (Ctrl+C)"
+    except Exception as exc:  # 토픽 없음, 연결 끊김 등 send() 자체가 실패한 경우
+        stop_reason = f"전송 중 오류: {exc!r}"
     finally:
         if producer:
-            producer.flush()
+            try:
+                producer.flush(timeout=30)  # 남은 메시지를 보내고 성공/실패 결과를 받음
+            except Exception as exc:
+                failures["count"] += 1
+                failures["first"] = failures["first"] or f"flush 실패: {exc!r}"
             producer.close()
 
     elapsed = max(time.perf_counter() - start, 1e-9)
-    print(f"완료: {sent:,}건 전송, 중복 {dup:,}건, {elapsed:,.1f}초, "
-          f"실제 속도 초당 {(sent + dup) / elapsed:,.0f}건", file=sys.stderr)
+    requested = sent + dup
+    summary = (f"{requested:,}건 요청 (원본 {sent:,}건 + 중복 {dup:,}건), "
+               f"{elapsed:,.1f}초, 초당 {requested / elapsed:,.0f}건")
 
+    if stop_reason or failures["count"]:
+        print(f"실패: {summary}", file=sys.stderr)
+        if stop_reason:
+            print(f"  - {stop_reason}", file=sys.stderr)
+        if failures["count"]:
+            print(f"  - Kafka 전송 실패 {failures['count']:,}건, 첫 오류: {failures['first']}",
+                  file=sys.stderr)
+        sys.exit(130 if stop_reason == "중단됨 (Ctrl+C)" else 1)
+
+    print(f"완료: {summary}" + ("" if args.dry_run else ", 전송 실패 0건"))
 
 if __name__ == "__main__":
     main()

@@ -23,6 +23,7 @@
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import pandas as pd
@@ -71,6 +72,11 @@ def main():
     args = parser.parse_args()
 
     df = load_transactions(args.input, args.start_step).head(args.count)
+    if df.empty:
+        print(f"선택한 구간에 거래가 0건이라 파일을 만들지 않았습니다. "
+              f"--start-step({args.start_step}), --count({args.count}) 값을 확인하세요 "
+              f"(PaySim step 범위: 1~743).", file=sys.stderr)
+        sys.exit(1)
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("w", encoding="utf-8") as f:
