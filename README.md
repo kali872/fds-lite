@@ -2,19 +2,20 @@
 
 실시간 결제 이상거래 탐지 시스템 — 오픈소스SW실습 팀 프로젝트.
 
-현재는 **로컬 개발용 Kafka·Redis·MySQL·Grafana 실행 환경**만 준비돼 있습니다.
-리플레이어·탐지 워커·조회 API·실제 탐지 대시보드·CI·Kubernetes는 아직 구현하지 않았습니다.
+현재 저장소는 로컬 개발용 Kafka·Redis·MySQL·Spring Boot API·Grafana 실행 환경을 제공합니다.
+탐지 모델과 실제 Alert 서비스 연동은 별도 구성 요소이며, 현재 대시보드 API는 탐지 결과와 거래 정보를 받아 저장하고 조회하는 역할을 합니다. Discord 알림 및 Alert 컨테이너 신호 전송은 아직 구현하지 않았습니다.
 
 ## 준비
 
-- Git, Docker Engine/Desktop, Docker Compose v2 이상 (`docker compose` 명령)
-- 스모크 검증 스크립트: Python 3.9 이상, 추가 패키지 불필요
-- Windows는 WSL2의 Linux 터미널 사용을 권장합니다.
-- 네 이미지 모두 Linux ARM64/AMD64 매니페스트를 확인했습니다. 현재 MySQL 구성의 실제 실행 결과는 [검증 기록](docs/mysql-transition.md#검증-결과)에 기록합니다.
-- 최초 실행에는 이미지 다운로드를 위한 인터넷 연결이 필요합니다.
-- Docker가 실행 중이어야 합니다. 메모리가 부족하면 Docker 메모리 할당을 확인하세요.
+- Git
+- Docker Desktop 또는 Docker Engine, Docker Compose v2 이상 (`docker compose` 명령)
+- 최초 실행 시 이미지 다운로드를 위한 인터넷 연결
+- Windows에서는 Docker Desktop을 실행한 뒤 PowerShell에서 명령을 실행할 수 있습니다.
 
-## 시작
+Docker가 실행 중이어야 합니다. 메모리가 부족하면 Docker Desktop의 메모리 할당을 확인하세요.
+이미지 버전과 실행 설정은 `compose.yaml`에 고정되어 있습니다.
+
+## 최초 설정
 
 ```bash
 git clone https://github.com/kali872/fds-lite.git
@@ -23,46 +24,136 @@ git switch develop
 cp .env.example .env
 ```
 
-`.env`의 다섯 예시 비밀번호를 각자 다른 값으로 변경하세요. MySQL 앱 계정과 root 비밀번호도 다르게 설정합니다. Git에는 `.env.example`만 공유합니다.
-이미 `.env`가 있으면 복사 명령으로 덮어쓰지 마세요. 아래 명령은 저장소 루트에서 실행합니다.
-기존 PostgreSQL 설정을 사용하던 팀원은 먼저 [MySQL 전환 안내](docs/mysql-transition.md)를 따릅니다.
+`.env`의 예시 비밀번호를 각자 다른 값으로 변경하세요. MySQL 앱 계정과 root 비밀번호도 다르게 설정합니다. Git에는 `.env.example`만 공유합니다. 이미 `.env`가 있으면 복사 명령으로 덮어쓰지 마세요.
+
+기존 클론에서 MySQL 환경 변수가 빠졌다면 [MySQL 개발 환경 안내](docs/mysql-setup.md)를 확인합니다.
+
+## 전체 서비스 실행
+
+저장소 루트에서 다음 명령을 실행합니다.
 
 ```bash
 docker compose config --quiet
-docker compose up -d --wait --wait-timeout 180
-docker compose ps
-python3 scripts/smoke.py
+docker compose up --build
 ```
 
-Python 실행 명령이 `python`인 환경은 마지막 명령에서 `python3` 대신 `python`을 사용합니다.
-첫 다운로드가 끝난 뒤 서비스 기동을 기다립니다. 실패하면 아래의 문제 해결 절을 확인하세요.
+Kafka·Redis·MySQL·Dashboard API·Grafana가 한 번에 실행됩니다. API는 별도 프로필 선택 없이 기본 실행 대상이며, MySQL이 healthy 상태가 된 뒤 시작됩니다. 처음 실행할 때는 필요한 Docker 이미지와 Maven/Java 빌드 이미지를 내려받으므로 시간이 걸릴 수 있습니다.
 
-## 접속 정보
+종료하려면 `Ctrl+C`를 누르거나 다른 터미널에서 다음을 실행합니다.
 
-| 서비스 | 내 PC에서 접근 | Compose 안에서 접근 |
+```bash
+docker compose down
+```
+
+데이터 볼륨은 기본 `down` 명령으로 삭제되지 않습니다. `down -v`는 MySQL·Redis·Grafana·Kafka의 저장 데이터를 삭제하므로 사용 전에 백업과 삭제 대상을 확인하세요.
+
+## 서비스 접속
+
+| 서비스 | 내 PC에서 접근 | Compose 내부에서 접근 |
 |---|---|---|
 | Kafka | `localhost:19092` | `kafka:9092` |
 | Redis | `localhost:16379` | `redis:6379` |
 | MySQL | `localhost:13306` | `mysql:3306` |
-| Grafana | <http://localhost:13000> | `grafana:3000` |
+| Dashboard API | `http://localhost:18080` | `api:8080` |
+| Grafana | `http://localhost:13000` | `grafana:3000` |
 
-호스트 포트는 `.env`에서 바꿀 수 있습니다. 컨테이너 내부 포트는 바꾸지 않습니다.
-컨테이너 간 접속에 `localhost`를 쓰면 해당 컨테이너 자신을 가리키므로 서비스 이름을 사용하세요.
-Kafka는 내부·호스트용 advertised listener를 별도로 설정했습니다.
+호스트 포트는 `.env`에서 변경할 수 있습니다. API 호스트 포트는 `API_HOST_PORT`(기본값 `18080`)입니다. 컨테이너 간 접속에 `localhost`를 쓰면 해당 컨테이너 자신을 가리키므로 Compose 서비스 이름을 사용하세요. 포트는 모두 `127.0.0.1`에만 공개됩니다.
 
-Grafana 로그인은 `.env`의 `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`입니다.
-`Connections → Data sources → FDS MySQL`이 자동 등록되며 읽기 전용 계정을 사용합니다.
-Explore에서 해당 데이터 소스를 고르고 Code 모드로 `SELECT 1 AS infra_ready`를 실행할 수 있습니다.
-아직 거래 테이블·탐지 지표가 없으므로 빈 대시보드가 정상입니다.
+## Dashboard API
 
-## 구성과 데이터 보존
+API 소스는 `dashboard/API`의 Spring Boot 프로젝트이며 Java 17을 기준으로 빌드됩니다. Dockerfile이 Maven과 Java 17 빌드 환경을 컨테이너 안에서 준비하므로, Docker Compose로 실행할 때 호스트 PC에 별도의 Maven 설치는 필요하지 않습니다.
 
-- Kafka: 단일 노드 KRaft(별도 ZooKeeper 없음), 기본 파티션 4개, 복제 계수 1.
-- Redis: 비밀번호 인증, AOF 저장. 실제 계좌 이력·중복 처리 로직은 아직 없습니다.
-- MySQL 8.4.11: 앱 계정과 별도의 `grafana_reader` 읽기 전용 계정을 초기화합니다. root는 관리용입니다. `MYSQL_DATABASE`에는 영문·숫자·밑줄만 사용합니다.
-- Grafana: MySQL 접속 설정은 파일로 프로비저닝하고 자체 설정은 볼륨에 보존합니다. 이전 FDS PostgreSQL 데이터 소스는 전환 시 제거됩니다.
-- 이미지 버전과 멀티플랫폼 digest를 고정했습니다. 최신 보안 패치 여부를 보증하는 설정은 아니며 버전 변경 시 재검증합니다.
-- 포트는 모두 `127.0.0.1`에만 공개합니다. Kafka는 개발용 비인증 PLAINTEXT입니다. 공개 서버에 그대로 배포하지 마세요.
+### 데이터 수신
+
+`POST http://localhost:18080/api/data`에 탐지 결과와 거래 정보를 하나의 JSON 요청으로 전송합니다. 두 객체의 `tx_id`는 같아야 합니다.
+
+```json
+{
+  "detection": {
+    "tx_id": "paysim-000001",
+    "risk_score": 0.82,
+    "threshold": 0.7,
+    "is_suspicious": true,
+    "model_version": "lightgbm-v1",
+    "processed_at": "2026-11-13T06:00:00Z"
+  },
+  "transaction": {
+    "tx_id": "paysim-000001",
+    "step": 1,
+    "nameOrig": "C123456",
+    "type": "TRANSFER",
+    "amount": 30000.0,
+    "oldbalanceOrg": 100000.0,
+    "amount_ratio": 0.3,
+    "orig_tx_count": 3,
+    "orig_avg_amount": 20000.0
+  }
+}
+```
+
+`POST /api/data`는 두 테이블에 데이터를 하나의 DB 트랜잭션으로 저장합니다. 필수 값이 없거나 두 `tx_id`가 다르면 요청을 거부하고, 이미 저장된 `tx_id`이면 중복으로 처리합니다.
+
+### 조회 API
+
+- `GET /api/query/step/{step}` — Step 값으로 조회
+- `GET /api/query/type/{type}` — 거래 유형으로 조회
+- `GET /api/query/suspicious` — `is_suspicious = TRUE`이고 `risk_score > threshold`인 거래 조회
+
+### CMD 대화형 조회 메뉴
+
+전체 프로그램을 `docker compose up --build`로 실행하면 Dashboard API도 MySQL 준비 후 자동으로 시작됩니다. API를 조회할 때는 CMD에서 다음 파일을 실행하세요.
+
+```cmd
+dashboard\cli\dashboard-cli.cmd
+```
+
+실행하면 다음 메뉴가 나타납니다.
+
+```text
+================================
+       FDS Dashboard CLI
+================================
+
+1. Step별 거래 조회
+2. 거래 유형별 조회
+3. 이상 거래 조회
+0. 종료
+
+선택:
+```
+
+메뉴에서 번호를 입력하면 필요한 검색 조건을 추가로 묻고, API 조회 결과를 표로 출력합니다. API 기본 주소는 `http://localhost:18080`입니다. 다른 주소를 사용할 경우 실행 파일 뒤에 주소를 인자로 전달할 수 있습니다.
+
+```cmd
+dashboard\cli\dashboard-cli.cmd http://localhost:18080
+```
+
+기본 주소(`/`)는 웹 페이지가 아니므로 브라우저에서 404가 표시될 수 있습니다. CLI는 실제 조회 API 경로를 호출합니다. 원한다면 `curl.exe`로 각 API를 직접 호출하는 것도 가능합니다.
+
+데이터 저장 예시(한 줄 그대로 CMD에 붙여넣기):
+
+```cmd
+curl.exe -i -X POST http://localhost:18080/api/data -H "Content-Type: application/json" -d "{\"detection\":{\"tx_id\":\"cmd-test-0001\",\"risk_score\":0.82,\"threshold\":0.7,\"is_suspicious\":true,\"model_version\":\"lightgbm-v1\",\"processed_at\":\"2026-11-14T08:00:00Z\"},\"transaction\":{\"tx_id\":\"cmd-test-0001\",\"step\":1,\"nameOrig\":\"C123456\",\"type\":\"TRANSFER\",\"amount\":30000.0,\"oldbalanceOrg\":100000.0,\"amount_ratio\":0.3,\"orig_tx_count\":3,\"orig_avg_amount\":20000.0}}"
+```
+
+성공하면 저장 응답이 반환됩니다. 같은 `tx_id`를 다시 보내면 중복 요청으로 거부됩니다. `cmd-test-0001`은 테스트용 ID이므로 실제 데이터에 사용할 때는 고유한 ID로 바꾸세요.
+
+### Grafana
+
+브라우저에서 `http://localhost:13000`으로 접속합니다. 로그인 계정은 `.env`의 `GRAFANA_ADMIN_USER` / `GRAFANA_ADMIN_PASSWORD`입니다. `FDS MySQL` 데이터 소스와 `FDS Transaction Dashboard` 대시보드는 파일로 자동 프로비저닝됩니다.
+
+대시보드의 데이터는 `DetectionData`와 `TransactionData` 테이블에서 조회합니다. 데이터가 아직 수신되지 않았다면 패널에 0 또는 데이터 없음으로 표시될 수 있습니다.
+
+## 데이터베이스 및 보존
+
+- MySQL 8.4.11은 앱 계정과 별도의 `grafana_reader` 읽기 전용 계정을 사용합니다. `MYSQL_DATABASE`에는 영문·숫자·밑줄만 사용합니다.
+- `DetectionData`에는 탐지 점수·임계값·이상거래 판정·모델 버전·처리 시각을 저장합니다.
+- `TransactionData`에는 거래 식별자·Step·거래 유형·금액 및 모델이 사용하는 파생 특성을 저장합니다.
+- 두 테이블은 `tx_id`를 기본 키로 사용하며 API는 동일한 `tx_id`의 두 레코드를 함께 저장합니다.
+- MySQL의 최초 초기화 SQL은 빈 `mysql_data` 볼륨에서만 실행됩니다. 기존 볼륨을 사용하는 경우 API 시작 시 `schema.sql`이 `CREATE TABLE IF NOT EXISTS`로 대시보드 테이블을 준비합니다.
+- 기존 `mysql_data` 볼륨은 유지됩니다. 이 버전은 기존 `TradeData` 테이블을 대시보드 데이터 소스로 사용하지 않습니다.
+- Redis는 비밀번호 인증과 AOF 저장을 사용합니다. Kafka는 단일 노드 KRaft 구성입니다.
+- Grafana 설정은 `grafana_data` 볼륨에 보존됩니다.
 
 | Named volume | 보존 데이터 |
 |---|---|
@@ -72,46 +163,28 @@ Explore에서 해당 데이터 소스를 고르고 Code 모드로 `SELECT 1 AS i
 | `grafana_data` | Grafana 내부 DB·사용자 설정 |
 
 볼륨의 실제 이름에는 Compose 프로젝트 이름(`fds-lite`)이 붙습니다.
-아래 종료 명령은 볼륨을 삭제하지 않습니다.
-
-```bash
-docker compose stop
-docker compose start
-# 컨테이너·네트워크를 재생성하되 데이터 보존
-docker compose down
-docker compose up -d --wait --wait-timeout 180
-```
-
-`docker compose down -v` 또는 Docker의 볼륨 삭제 기능은 데이터를 지웁니다.
-초기화가 필요하더라도 먼저 백업·삭제 대상을 확인하세요. 기본 실행 절차에는 볼륨 삭제를 넣지 않습니다.
 
 ## 검증
+
+기본 인프라의 연결 검사는 저장소 루트에서 실행합니다.
 
 ```bash
 python3 scripts/smoke.py
 ```
 
-이 스크립트는 MySQL 앱 계정 인증 쿼리, Redis SET/GET, Kafka 4파티션 임시 Topic의 송수신,
-Grafana HTTP와 Grafana→MySQL 실제 연결을 검사합니다.
-고유한 테스트 Topic·Redis 키만 만들고 정리하며, 앱 테이블 생성이나 컨테이너 종료·볼륨 삭제는 하지 않습니다.
-도중 강제 종료하면 임시 Topic/키가 남을 수 있습니다. 검증한 항목·데이터 유지 결과는 [MySQL 검증 기록](docs/mysql-transition.md#검증-결과)을 참고하세요.
+이 스크립트는 MySQL 인증 쿼리, Redis SET/GET, Kafka 임시 Topic 송수신, Grafana HTTP와 Grafana→MySQL 연결을 확인합니다. API의 데이터 수신·조회 기능은 별도로 API 요청을 보내 확인해야 합니다.
 
 ## 문제 해결
 
-- Docker socket/daemon 연결 오류: Docker Desktop 또는 Docker Engine을 먼저 실행합니다.
-- 포트 충돌: `.env`의 해당 `*_HOST_PORT`를 바꾸고 `docker compose up -d --wait`를 다시 실행합니다.
-- 서비스가 unhealthy: `docker compose ps`와 `docker compose logs --tail=100 <서비스명>`으로 확인합니다. 로그 공유 전 비밀값을 지우세요.
-- 이미지 다운로드에서 `unexpected EOF`가 발생하면 `docker compose --parallel 1 pull`로 재시도합니다. 이번 환경에서 사용한 동일 digest 캐시 대안은 [검증 기록](docs/compose-verification.md)에 정리했습니다.
-- MySQL 초기 계정·비밀번호·DB명과 reader 초기화 스크립트는 **빈 mysql_data 볼륨을 처음 생성할 때만** 적용됩니다. 기존 볼륨에서 `.env`만 바꿔도 DB 계정은 변경되지 않습니다.
-- `GRAFANA_DB_PASSWORD` 변경은 MySQL의 `grafana_reader` 비밀번호와 함께 변경해야 합니다.
-- Grafana 관리자 비밀번호도 기존 내부 DB가 있으면 `.env` 변경만으로 재설정되지 않습니다. 기존 값으로 로그인하거나 공식 관리자 재설정 절차를 사용하세요.
-- 초기 DB 생성이 중간에 실패하면 로그와 실제 계정 존재 여부를 먼저 확인합니다. 자동으로 데이터 볼륨을 지우지 마세요.
-- `grafana_reader`에는 `MYSQL_DATABASE` 안의 현재·향후 테이블에 대한 SELECT만 부여합니다. 다른 DB는 별도 권한이 필요합니다.
-- 이전 PostgreSQL 볼륨은 MySQL에서 읽을 수 없습니다. 그대로 보존되며 앱 데이터가 있으면 별도 이관이 필요합니다. 전환 안내를 확인하세요.
+- Docker daemon 연결 오류: Docker Desktop 또는 Docker Engine을 먼저 실행합니다.
+- Compose 설정 오류: `docker compose config`로 오류가 발생한 항목을 확인합니다.
+- 포트 충돌: `.env`의 해당 `*_HOST_PORT` 또는 `API_HOST_PORT`를 변경합니다.
+- 서비스가 unhealthy: `docker compose ps`와 `docker compose logs --tail=100 <서비스명>`으로 확인합니다. 로그를 공유하기 전 비밀값을 지우세요.
+- API 빌드 실패: `docker compose build api`로 빌드 로그를 확인합니다. API Dockerfile은 Java 17 기반 빌드 환경을 사용합니다.
+- 기존 MySQL 볼륨에서 계정 비밀번호를 `.env`만 수정해도 DB 계정 비밀번호는 바뀌지 않습니다.
+- `GRAFANA_DB_PASSWORD`를 변경할 때는 MySQL의 `grafana_reader` 비밀번호도 함께 변경해야 합니다. 기존 볼륨의 계정 변경은 MySQL에 접속해 별도로 처리해야 합니다.
+- Grafana 관리자 비밀번호도 기존 내부 DB가 있으면 `.env` 변경만으로 재설정되지 않습니다.
 
-## 협업
+## 협업 및 Redis
 
-C 역할의 Python Redis 연결·검사 방법은 [Redis 연결 안내](docs/redis-connection.md)를 참고하세요.
-
-`feature/* → develop → main` 흐름과 PR 리뷰 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)를 따릅니다.
-비공개 저장소의 현 계정에서는 브랜치 보호가 강제되지 않으므로 `main`/`develop`에 직접 push하지 않습니다.
+C 역할의 Python Redis 연결·검사 방법은 [Redis 연결 안내](docs/redis-connection.md)를 참고하세요. `feature/* → develop → main` 흐름과 PR 리뷰 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)를 따릅니다.
