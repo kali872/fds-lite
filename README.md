@@ -51,13 +51,29 @@ docker compose down
 
 | 서비스 | 내 PC에서 접근 | Compose 내부에서 접근 |
 |---|---|---|
-| Kafka | `localhost:19092` | `kafka:9092` |
+| Kafka | `127.0.0.1:19092` | `kafka:9092` |
 | Redis | `localhost:16379` | `redis:6379` |
 | MySQL | `localhost:13306` | `mysql:3306` |
 | Dashboard API | `http://localhost:18080` | `api:8080` |
 | Grafana | `http://localhost:13000` | `grafana:3000` |
 
 호스트 포트는 `.env`에서 변경할 수 있습니다. API 호스트 포트는 `API_HOST_PORT`(기본값 `18080`)입니다. 컨테이너 간 접속에 `localhost`를 쓰면 해당 컨테이너 자신을 가리키므로 Compose 서비스 이름을 사용하세요. 포트는 모두 `127.0.0.1`에만 공개됩니다.
+
+## Kafka 거래 토픽 초기화
+
+Compose 실행 시 `kafka-init`이 Kafka의 healthy 상태를 기다린 뒤 `fds.transactions`를
+파티션 4개·복제 계수 1로 생성합니다. 기존 토픽은 `--if-not-exists`로 유지하며
+데이터를 삭제하거나 파티션 수를 바꾸지 않습니다. 설정은 `.env`의 `KAFKA_TOPIC`으로
+변경할 수 있으며 전송기·워커도 같은 토픽을 사용해야 합니다.
+
+```bash
+docker compose up -d kafka kafka-init
+docker compose logs kafka-init
+```
+
+초기화가 끝난 `kafka-init`의 `Exited (0)`은 정상입니다. 실패 시에는 로그를 확인하고
+`docker compose run --rm kafka-init`으로 재실행할 수 있습니다. 재실행해도 기존 거래는
+유지됩니다. Python 호스트 주소는 `127.0.0.1:19092`, Compose 내부 주소는 `kafka:9092`입니다.
 
 ## Dashboard API
 
