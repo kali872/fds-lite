@@ -159,13 +159,30 @@ curl.exe -i -X POST http://localhost:18080/api/data -H "Content-Type: applicatio
 
 **마이그레이션은 기존 거래 행을 삭제하지 않습니다.** 기존 DB에서 복구할 수 없는 `step`, `nameOrig`, `nameDest` 값은 `NULL`로 유지되고 `schema_version`은 `legacy`로 표시됩니다. 새로 입력하는 데이터는 API에서 모든 필드를 검증합니다. 이전 형식의 `amount_ratio`, `dest_prev_count`, `orig_tx_count`, `orig_avg_amount` 열은 제거됩니다. 실행 전에 반드시 DB 백업을 권장합니다.
 
-저장소 루트에서 PowerShell을 열고 다음 순서로 실행합니다.
+저장소 루트에서 PowerShell을 열고 다음 순서로 실행합니다. **기존 MySQL 컨테이너에는 새 `dashboard/database/migrations` 폴더의 마운트가 반영되지 않았을 수 있으므로, 마이그레이션 스크립트를 실행하기 전에 MySQL 컨테이너를 먼저 재생성해야 합니다.** `compose.yaml`의 다음 바인드 마운트가 새 컨테이너에 연결됩니다.
+
+```yaml
+- ./dashboard/database/migrations:/opt/fds/mysql-migrations:ro
+```
 
 ```powershell
+# 1. DB를 사용하는 API를 먼저 중지
 docker compose stop api
+
+# 2. MySQL 컨테이너만 재생성 (mysql_data 볼륨은 유지됨)
+docker compose up -d --force-recreate mysql
+
+# 3. MySQL이 정상 상태가 될 때까지 대기
+docker compose ps mysql
+
+# 4. 새로 마운트된 마이그레이션 SQL 실행
 powershell -ExecutionPolicy Bypass -File .\dashboard\database\update-schema.ps1
+
+# 5. 마이그레이션 완료 후 API 재빌드 및 실행
 docker compose up -d --build api
 ```
+
+3단계에서 MySQL의 상태가 `healthy`인지 확인한 다음 4단계를 실행하세요. 이 과정에서 컨테이너만 재생성하며, **`mysql_data` 볼륨은 삭제하지 않으므로 기존 DB 데이터는 유지됩니다.** `docker compose down -v`는 사용하지 마세요.
 
 마이그레이션 SQL은 `dashboard/database/migrations/002-restore-step-and-account-fields.sql`입니다. 열 존재 여부를 확인해 변경하므로 재실행에도 대응하도록 작성했습니다.
 

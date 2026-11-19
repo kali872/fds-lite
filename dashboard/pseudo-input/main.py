@@ -1,7 +1,6 @@
 import json
 import os
 import sys
-import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -18,27 +17,21 @@ def load_steps():
 
     steps = data.get("steps")
     if not isinstance(steps, list) or len(steps) != TOTAL_STEPS:
-        raise ValueError("input_data.json에는 정확히 3개의 step 그룹이 있어야 합니다.")
+        raise ValueError("input_data.json에는 정확히 3개의 step 데이터가 있어야 합니다.")
 
     for expected_step, group in enumerate(steps, start=1):
-        if group.get("step") != expected_step:
+        if not isinstance(group, dict) or group.get("step") != expected_step:
             raise ValueError(f"step 순서가 올바르지 않습니다: {expected_step}")
-        detections = group.get("detections")
-        transactions = group.get("transactions")
-        if not isinstance(detections, list) or not isinstance(transactions, list):
-            raise ValueError(f"step {expected_step}: detection/transaction 목록이 필요합니다.")
-        if len(detections) != 3 or len(transactions) != 3:
-            raise ValueError(f"step {expected_step}: 각각 정확히 3개 투플이 필요합니다.")
 
-        for detection, transaction in zip(detections, transactions):
-            if detection.get("tx_id") != transaction.get("tx_id"):
-                raise ValueError(
-                    f"step {expected_step}: detection과 transaction의 tx_id가 일치하지 않습니다."
-                )
-            if transaction.get("step") != expected_step:
-                raise ValueError(
-                    f"step {expected_step}: transaction의 step 값이 일치하지 않습니다."
-                )
+        detection = group.get("detection")
+        transaction = group.get("transaction")
+        if not isinstance(detection, dict) or not isinstance(transaction, dict):
+            raise ValueError(f"step {expected_step}: detection과 transaction 객체가 필요합니다.")
+
+        if detection.get("tx_id") != transaction.get("tx_id"):
+            raise ValueError(f"step {expected_step}: detection과 transaction의 tx_id가 일치하지 않습니다.")
+        if transaction.get("step") != expected_step:
+            raise ValueError(f"step {expected_step}: transaction의 step 값이 일치하지 않습니다.")
 
     return steps
 
@@ -86,61 +79,46 @@ def ask_yes_no(prompt):
 def main():
     steps = load_steps()
     completed_steps = 0
-    completed_records = 0
 
     print("=" * 48)
     print("              PseudoInput CLI")
     print("=" * 48)
     print(f"API 주소: {API_URL}")
-    print("총 3개 step, 총 9개 거래 데이터를 전송합니다.")
-    print("각 step은 detection/transaction JSON 3쌍으로 구성됩니다.")
-    print()
+    print("총 3개 step에 걸쳐 거래 데이터 3건을 전송합니다.")
+    print("각 step은 detection JSON 1개와 transaction JSON 1개로 구성됩니다.")
+    print("각 쌍은 하나의 POST 요청으로 전송됩니다.\n")
 
     for group in steps:
         step_number = group["step"]
+        detection = group["detection"]
+        transaction = group["transaction"]
+
         print(f"[입력 현황] {completed_steps}/{TOTAL_STEPS}")
-        if not ask_yes_no(
-            f"Step {step_number}의 데이터 3건을 API로 전송하시겠습니까? (y/n): "
-        ):
+        print(f"[Step {step_number}] tx_id: {detection['tx_id']}")
+        if not ask_yes_no("이 Step의 데이터 한 쌍을 API로 전송하시겠습니까? (y/n): "):
             print(f"사용자가 중단했습니다. 입력 현황: {completed_steps}/{TOTAL_STEPS}")
             break
 
         print(f"\n[Step {step_number}] 데이터 전송을 시작합니다.")
-        step_success = True
-
-        for index, (detection, transaction) in enumerate(
-            zip(group["detections"], group["transactions"]), start=1
-        ):
-            try:
-                status, response_text = post_pair(detection, transaction)
-                completed_records += 1
-                print(
-                    f"  {index}/3 전송 성공: {detection['tx_id']} "
-                    f"(HTTP {status})"
-                )
-                if response_text:
-                    print(f"    API 응답: {response_text}")
-            except Exception as error:
-                step_success = False
-                print(f"  {index}/3 전송 실패: {detection['tx_id']}")
-                print(f"    원인: {error}")
-                print("  현재 step의 나머지 데이터 전송을 중단합니다.")
-                break
-
-        if not step_success:
-            print(
-                f"\n전송이 중단되었습니다. 성공한 거래: {completed_records}/9, "
-                f"완료한 step: {completed_steps}/3"
-            )
-            print("이미 성공한 요청은 DB에 저장되었을 수 있습니다.")
+        try:
+            status, response_text = post_pair(detection, transaction)
+            completed_steps += 1
+            print(f"전송 성공: {detection['tx_id']} (HTTP {status})")
+            if response_text:
+                print(f"API 응답: {response_text}")
+        except Exception as error:
+            print(f"전송 실패: {detection['tx_id']}")
+            print(f"원인: {error}")
+            print("전송에 실패했으므로 이후 Step은 진행하지 않습니다.")
+            print("이미 성공한 이전 Step의 데이터는 DB에 저장되어 있을 수 있습니다.")
             sys.exit(1)
 
-        completed_steps += 1
         print(f"\n[입력 현황] {completed_steps}/{TOTAL_STEPS}")
-        if completed_steps == TOTAL_STEPS:
-            print("모든 입력 데이터 전송이 완료되었습니다.")
-            break
-        print()
+        if completed_steps < TOTAL_STEPS:
+            print()
+
+    if completed_steps == TOTAL_STEPS:
+        print("모든 입력 데이터 전송이 완료되었습니다.")
 
     print("\nPseudoInput을 종료합니다.")
 
