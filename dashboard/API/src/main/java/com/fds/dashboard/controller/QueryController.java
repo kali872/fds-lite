@@ -2,8 +2,6 @@ package com.fds.dashboard.controller;
 
 import com.fds.dashboard.dto.TransactionQueryResult;
 import com.fds.dashboard.service.QueryService;
-import jakarta.validation.constraints.Min;
-import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -13,7 +11,6 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/query")
-@Validated
 public class QueryController {
 
     private final QueryService queryService;
@@ -23,7 +20,7 @@ public class QueryController {
     }
 
     @GetMapping("/step/{step}")
-    public List<TransactionQueryResult> findByStep(@PathVariable @Min(0) int step) {
+    public List<TransactionQueryResult> findByStep(@PathVariable int step) {
         return queryService.findByStep(step);
     }
 

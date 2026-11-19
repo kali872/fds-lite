@@ -25,18 +25,16 @@ public class TransactionRepository {
     public void insert(TransactionData data) {
         jdbcTemplate.update(
                 "INSERT INTO TransactionData " +
-                        "(tx_id, step, nameOrig, type, amount, oldbalanceOrg, amount_ratio, " +
-                        "orig_tx_count, orig_avg_amount) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        "(schema_version, tx_id, step, nameOrig, nameDest, type, amount, oldbalanceOrg) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                data.schemaVersion(),
                 data.txId(),
                 data.step(),
                 data.nameOrig(),
+                data.nameDest(),
                 data.type(),
                 data.amount(),
-                data.oldbalanceOrg(),
-                data.amountRatio(),
-                data.origTxCount(),
-                data.origAvgAmount()
+                data.oldbalanceOrg()
         );
     }
 }

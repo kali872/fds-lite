@@ -11,8 +11,8 @@ import java.util.List;
 public class QueryRepository {
 
     private static final String SELECT_JOINED = """
-            SELECT t.tx_id, t.step, t.nameOrig, t.type, t.amount,
-                   t.oldbalanceOrg, t.amount_ratio, t.orig_tx_count, t.orig_avg_amount,
+            SELECT t.schema_version, t.tx_id, t.step, t.nameOrig, t.nameDest,
+                   t.type, t.amount, t.oldbalanceOrg,
                    d.risk_score, d.threshold, d.is_suspicious, d.model_version, d.processed_at
             FROM TransactionData t
             INNER JOIN DetectionData d ON d.tx_id = t.tx_id
@@ -20,15 +20,14 @@ public class QueryRepository {
 
     private static final RowMapper<TransactionQueryResult> ROW_MAPPER = (rs, rowNum) ->
             new TransactionQueryResult(
+                    rs.getString("schema_version"),
                     rs.getString("tx_id"),
-                    rs.getInt("step"),
+                    (Integer) rs.getObject("step"),
                     rs.getString("nameOrig"),
+                    rs.getString("nameDest"),
                     rs.getString("type"),
                     rs.getBigDecimal("amount"),
                     rs.getBigDecimal("oldbalanceOrg"),
-                    rs.getBigDecimal("amount_ratio"),
-                    rs.getInt("orig_tx_count"),
-                    rs.getBigDecimal("orig_avg_amount"),
                     rs.getBigDecimal("risk_score"),
                     rs.getBigDecimal("threshold"),
                     rs.getBoolean("is_suspicious"),

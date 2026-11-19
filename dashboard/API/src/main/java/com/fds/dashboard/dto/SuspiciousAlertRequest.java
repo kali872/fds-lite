@@ -8,6 +8,7 @@ import java.time.OffsetDateTime;
 public record SuspiciousAlertRequest(
         @JsonProperty("is_suspicious") Boolean isSuspicious,
         @JsonProperty("processed_at") OffsetDateTime processedAt,
+        @JsonProperty("tx_id") String txId,
         @JsonProperty("nameOrig") String nameOrig,
         @JsonProperty("type") String type
 ) {

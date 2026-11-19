@@ -17,7 +17,7 @@ function Invoke-Query([string]$Url) {
 
         Write-Host ""
         $rows |
-            Select-Object tx_id, step, type, amount, risk_score, threshold, is_suspicious, model_version, processed_at |
+            Select-Object schema_version, tx_id, step, nameOrig, nameDest, type, amount, oldbalanceOrg, risk_score, threshold, is_suspicious, model_version, processed_at |
             Format-Table -AutoSize -Wrap |
             Out-Host
         Write-Host ("총 {0}건 조회되었습니다." -f $rows.Count) -ForegroundColor Green
@@ -52,13 +52,13 @@ while ($true) {
 
     switch ($choice) {
         '1' {
-            $stepText = Read-Host "조회할 Step 입력"
+            $stepText = (Read-Host "조회할 Step 입력 (예: 1)").Trim()
             $step = 0
             if ([int]::TryParse($stepText, [ref]$step) -and $step -ge 0) {
                 Invoke-Query "$BaseUrl/api/query/step/$step"
             }
             else {
-                Write-Host "Step은 0 이상의 정수로 입력하세요." -ForegroundColor Yellow
+                Write-Host "0 이상의 정수를 입력하세요." -ForegroundColor Yellow
             }
         }
         '2' {
