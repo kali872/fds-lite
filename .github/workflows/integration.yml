@@ -1,0 +1,39 @@
+name: Compose smoke checks
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the stack
+        run: |
+          cp .env.example .env
+          docker compose config --quiet
+          docker compose up -d --build --wait --wait-timeout 240 kafka redis mysql api alert grafana
+          docker compose run --rm -T kafka-init
+      - name: Check Kafka, Redis, MySQL and Grafana
+        run: python3 scripts/smoke.py
+      - name: Store sample transactions and verify suspicious results
+        env:
+          API_URL: http://127.0.0.1:18080/api/data
+        run: |
+          curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 2 http://127.0.0.1:18080/api/query/suspicious
+          printf 'y\ny\ny\n' | python3 dashboard/pseudo-input/main.py
+          curl --fail --silent --show-error http://127.0.0.1:18080/api/query/suspicious | python3 -c 'import json,sys; assert [row["tx_id"] for row in json.load(sys.stdin)] == ["paysim-v1:1"]'
+      - name: Show service state on failure
+        if: failure()
+        run: docker compose ps -a
+      - name: Remove CI containers and volumes
+        if: always()
+        run: docker compose down -v
