@@ -2,8 +2,35 @@
 
 실시간 결제 이상거래 탐지 시스템 — 오픈소스SW실습 팀 프로젝트.
 
-현재 저장소는 로컬 개발용 Kafka·Redis·MySQL·Spring Boot API·Grafana 실행 환경을 제공합니다.
-대시보드 API는 탐지 결과와 거래 정보를 받아 저장·조회하며, 이상 거래로 판정된 경우 Alert 컨테이너를 통해 Discord 알림을 전송합니다.
+PaySim 거래 데이터를 Kafka로 흘려 보내고, Redis에 쌓은 계좌 이력과 LightGBM 모델로 이상거래를 판정해 MySQL에 저장하며, Grafana와 Discord로 결과를 보여 주는 로컬 개발용 시스템입니다. 모든 구성 요소는 Docker Compose로 실행합니다.
+
+## 전체 구조
+
+```text
+ 거래 전송기          Kafka            탐지 워커                 Dashboard API         MySQL
+ (replayer)  ───▶  fds.transactions ───▶ (Redis 이력 + LightGBM) ───▶ POST /api/data ───▶ 거래·판정 저장
+                  (key = nameDest,            │                          │
+                   파티션 4개)                 ▼                          ├─▶ Alert ──▶ Discord 알림
+                                            Redis                       └─▶ Grafana (MySQL 조회)
+                                       (수신 계좌별 받은 횟수)
+```
+
+1. **거래 전송기**가 PaySim 거래를 거래 JSON으로 바꿔 Kafka에 보냅니다. 키는 받는 계좌(`nameDest`)입니다.
+2. **탐지 워커**가 거래를 읽어 Redis에서 받는 계좌의 이전 수신 횟수(`dest_prev_count`)를 조회하고 모델로 판정합니다. 판정과 횟수 갱신은 함께 기록되며, API 저장이 확인된 뒤에만 Kafka offset을 커밋합니다.
+3. **Dashboard API**가 거래와 판정 결과를 한 트랜잭션으로 MySQL에 저장하고, 이상거래이면 Alert 서비스로 Discord 알림을 보냅니다.
+4. **Grafana**가 MySQL을 읽어 집계를 보여 줍니다.
+
+모델 판정은 사기가 발생하는 `TRANSFER`, `CASH_OUT` 거래에만 합니다. 나머지 거래 유형은 Redis의 받은 횟수만 갱신하고 DB·Grafana에는 저장하지 않습니다.
+
+### 역할
+
+| 역할 | 담당 영역 | 위치 |
+|---|---|---|
+| A | PaySim 전처리, Kafka 거래 전송기 | `services/data/` |
+| B | LightGBM 탐지 모델 | `ml/` |
+| C | Redis 계좌 이력, 탐지 워커 | `services/state/`, `services/detector/` |
+| D | API, MySQL, Grafana, Discord 알림 | `dashboard/` |
+| E | Docker 환경, CI, PR 리뷰·병합 | `compose.yaml`, `.github/` |
 
 ## 준비
 
@@ -37,7 +64,7 @@ docker compose config --quiet
 docker compose up --build
 ```
 
-Kafka·Redis·MySQL·Dashboard API·Grafana가 한 번에 실행됩니다. API는 별도 프로필 선택 없이 기본 실행 대상이며, MySQL이 healthy 상태가 된 뒤 시작됩니다. 처음 실행할 때는 필요한 Docker 이미지와 Maven/Java 빌드 이미지를 내려받으므로 시간이 걸릴 수 있습니다.
+Kafka·Redis·MySQL·Dashboard API·Alert·Grafana와 탐지 워커가 한 번에 실행됩니다. API는 별도 프로필 선택 없이 기본 실행 대상이며, MySQL이 healthy 상태가 된 뒤 시작됩니다. 거래 전송기는 필요할 때만 실행하므로(`replay` 프로필) 아래 "거래 흘려보내기"에서 따로 실행합니다. 워커는 모델 파일과 Redis 초기값이 준비되어야 정상 동작하므로 아래 절차를 먼저 확인하세요. 처음 실행할 때는 필요한 Docker 이미지와 Maven/Java 빌드 이미지를 내려받으므로 시간이 걸릴 수 있습니다.
 
 종료하려면 `Ctrl+C`를 누르거나 다른 터미널에서 다음을 실행합니다.
 
@@ -46,6 +73,59 @@ docker compose down
 ```
 
 데이터 볼륨은 기본 `down` 명령으로 삭제되지 않습니다. `down -v`는 MySQL·Redis·Grafana·Kafka의 저장 데이터를 삭제하므로 사용 전에 백업과 삭제 대상을 확인하세요.
+
+## 전체 흐름 실행 (end-to-end)
+
+### 준비물
+
+| 준비물 | 위치 | 구하는 방법 |
+|---|---|---|
+| 학습된 모델 | `ml/models/fraud_model.joblib` | 모델 담당(B)에게 파일을 받습니다. `.gitignore`로 Git에서 제외되어 있습니다. |
+| PaySim 원본 | `data/raw/paysim.csv` | [Kaggle PaySim](https://www.kaggle.com/datasets/ealaxi/paysim1)에서 받습니다. 약 470MB, Git 제외 |
+| Redis 초기값 | `redis_init.zip` 등 | 전처리(`python services/data/preprocess.py`)가 만드는 `redis_dest_counts_until_step378.csv` 또는 전달받은 ZIP |
+
+저장소를 macOS의 Desktop·Documents처럼 iCloud로 동기화되는 폴더에 두지 마세요. Docker 바인드 마운트가 `Input/output error`로 실패할 수 있습니다. 홈 아래 `~/dev/` 같은 경로를 권장합니다.
+
+### 실행 순서
+
+```bash
+# 1. 전체 서비스 실행 (워커 포함)
+docker compose up -d --build --wait
+
+# 2. Redis 초기값 적재 (최초 1회, 재생 구간 이전인 step 1~378의 계좌별 받은 횟수)
+docker compose run --rm --no-deps -v /경로/redis_init.zip:/seed/redis_init.zip:ro \
+  worker python -m services.state.init_history /seed/redis_init.zip --run-id test379-v1
+
+# 3. 인프라 점검
+python3 scripts/smoke.py
+```
+
+`--run-id`는 `.env`의 `FDS_RUN_ID`(기본 `test379-v1`)와 같아야 합니다. 초기값은 한 번만 적재하면 됩니다.
+
+### 거래 흘려보내기
+
+```bash
+# 초당 100건으로 1,000건 전송 (기본은 test 구간 step 379부터)
+docker compose run --rm replayer --rate 100 --limit 1000
+
+# 이어서 다른 구간을 보내려면 시작 step을 지정합니다
+docker compose run --rm replayer --start-step 380 --rate 300 --limit 3000
+```
+
+`--rate 0`은 속도 제한 없이 보냅니다. 같은 구간을 다시 보내면 중복 거래로 처리됩니다(아래 "중복 거래 처리").
+
+### 결과 확인
+
+```bash
+docker compose logs -f worker               # 거래별 처리 상태(evaluated / not_evaluated)와 점수
+curl http://localhost:18080/api/query/suspicious   # 이상거래로 판정된 거래
+```
+
+Grafana(`http://localhost:13000`)의 `FDS Transaction Dashboard`에서 집계를 볼 수 있고, `GroundTruthData`와 `tx_id`로 조인하면 정답과 비교할 수 있습니다. Discord 알림은 `.env`의 `DISCORD_WEBHOOK_URL`을 설정해야 실제로 발송되며, 비어 있으면 알림 서비스가 `503`을 반환하고 저장은 그대로 진행됩니다.
+
+### 중복 거래 처리
+
+같은 `tx_id`는 한 번만 저장됩니다. 워커가 재시작되거나 같은 거래가 다시 전달되면 API는 저장된 내용과 비교해 같으면 `ALREADY_STORED`(HTTP 200, DB 변경·알림 없음)로, 다르면 `409`로 응답합니다. `409`가 나면 워커는 offset을 커밋하지 않고 멈추며 사람이 확인해야 합니다. 자세한 동작은 [탐지 워커 안내](services/detector/README.md)를 참고하세요.
 
 ## 서비스 접속
 
@@ -243,7 +323,30 @@ python3 scripts/smoke.py
 - 기존 MySQL 볼륨에서 계정 비밀번호를 `.env`만 수정해도 DB 계정 비밀번호는 바뀌지 않습니다.
 - `GRAFANA_DB_PASSWORD`를 변경할 때는 MySQL의 `grafana_reader` 비밀번호도 함께 변경해야 합니다. 기존 볼륨의 계정 변경은 MySQL에 접속해 별도로 처리해야 합니다.
 - Grafana 관리자 비밀번호도 기존 내부 DB가 있으면 `.env` 변경만으로 재설정되지 않습니다.
+- MySQL 로그에 `mysql-entrypoint.sh: Input/output error`가 보이면 저장소가 iCloud 동기화 폴더(Desktop 등)에 있는지 확인하고 `~/dev/` 같은 경로로 옮깁니다.
+- 워커가 `Cached result has no model metadata` 등으로 멈추면 새 `FDS_RUN_ID`와 `KAFKA_GROUP_ID`로 새 실행을 시작하고 Redis 초기값을 다시 적재합니다. 기존 키와 토픽은 임의로 삭제하지 않습니다.
+- 워커가 `API HTTP 409`로 멈추면 같은 `tx_id`에 내용이 다른 데이터가 이미 저장된 것입니다. 원인을 확인한 뒤 새 실행으로 분리합니다.
 
-## 협업 및 Redis
+## 저장소 구조
 
-C 역할의 Python Redis 연결·검사 방법은 [Redis 연결 안내](docs/redis-connection.md)를 참고하세요. `feature/* → develop → main` 흐름과 PR 리뷰 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)를 따릅니다.
+```text
+compose.yaml          전체 서비스 정의 (kafka, redis, mysql, api, alert, worker, grafana, replayer)
+dashboard/            API(Spring Boot), Alert(FastAPI), DB 초기화·마이그레이션, Grafana, 조회 CLI
+services/data/        PaySim 탐색·전처리, 거래 JSON 규격, Kafka 전송기
+services/state/       Redis 계좌 이력과 초기값 적재
+services/detector/    탐지 워커
+ml/                   LightGBM 학습·평가·예측 코드 (모델 파일은 Git 제외)
+infra/                공용 Python 이미지(Dockerfile) 등 인프라 보조 파일
+scripts/              연결 점검(smoke) 등 실행 스크립트
+tests/                Redis·워커 단위 테스트
+docs/                 MySQL·Redis 안내 문서
+```
+
+## 협업 및 문서
+
+- 데이터 파트: [PaySim 전처리와 전송기](services/data/README.md)
+- 탐지 워커: [워커 실행·실패 처리](services/detector/README.md)
+- Redis: [Redis 연결 안내](docs/redis-connection.md)
+- MySQL: [MySQL 개발 환경 안내](docs/mysql-setup.md)
+
+`feature/* → develop → main` 흐름과 PR 리뷰 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)를 따릅니다.
