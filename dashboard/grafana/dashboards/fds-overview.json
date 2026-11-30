@@ -8,7 +8,7 @@
   ],
   "timezone": "utc",
   "schemaVersion": 41,
-  "version": 2,
+  "version": 4,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -18,7 +18,7 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "총 거래 건수",
+      "title": "판정 거래 건수",
       "gridPos": {
         "h": 5,
         "w": 8,
@@ -50,12 +50,20 @@
         "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FFFFFF"
+          }
+        }
       }
     },
     {
       "id": 4,
-      "type": "barchart",
-      "title": "유형별 거래 건수",
+      "type": "piechart",
+      "title": "거래 유형 분류",
       "gridPos": {
         "h": 10,
         "w": 16,
@@ -71,16 +79,68 @@
           "refId": "A",
           "format": "table",
           "rawQuery": true,
-          "rawSql": "SELECT type, COUNT(*) AS transaction_count FROM TransactionData GROUP BY type ORDER BY transaction_count DESC"
+          "rawSql": "SELECT\n    CASE\n        WHEN type = 'TRANSFER' THEN '이체'\n        WHEN type = 'CASH_OUT' THEN '현금 인출'\n        ELSE type\n    END AS transaction_type,\n    COUNT(*) AS transaction_count\nFROM TransactionData\nGROUP BY transaction_type\nORDER BY transaction_count DESC"
         }
       ],
       "options": {
-        "xField": "type",
-        "legend": {
-          "showLegend": false
+        "reduceOptions": {
+          "values": true,
+          "calcs": [],
+          "fields": ""
         },
-        "orientation": "horizontal",
-        "showValue": "always"
+        "pieType": "pie",
+        "tooltip": {
+          "mode": "single",
+          "sort": "desc"
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "right",
+          "values": [
+            "value",
+            "percent"
+          ]
+        },
+        "displayLabels": [
+          "name",
+          "percent"
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "이체"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#E96BA8"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "현금 인출"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#72CFF5"
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
@@ -118,6 +178,127 @@
         "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FFFFFF"
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "barchart",
+      "title": "위험 점수별 거래 분포",
+      "description": "위험 점수를 0.1 단위 구간으로 나눈 거래 건수",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 10
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "fds-mysql"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n    risk_score_range,\n    CASE\n        WHEN score_bucket < 0.7 THEN transaction_count\n        ELSE NULL\n    END AS `일반 구간 거래 건수`,\n    CASE\n        WHEN score_bucket >= 0.7 THEN transaction_count\n        ELSE NULL\n    END AS `고위험 구간 거래 건수`\nFROM (\n    SELECT\n        score_bucket,\n        CONCAT(\n            FORMAT(score_bucket, 1),\n            ' - ',\n            FORMAT(score_bucket + 0.1, 1)\n        ) AS risk_score_range,\n        COUNT(*) AS transaction_count\n    FROM (\n        SELECT\n            FLOOR(LEAST(GREATEST(risk_score, 0), 0.999999) * 10) / 10 AS score_bucket\n        FROM DetectionData\n    ) AS bucketed\n    GROUP BY score_bucket\n) AS grouped_scores\nORDER BY score_bucket"
+        }
+      ],
+      "options": {
+        "xField": "risk_score_range",
+        "orientation": "vertical",
+        "showValue": "always",
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "axisLabel": "위험 점수 구간",
+            "axisPlacement": "auto",
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "axisScale": "log"
+          },
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "고위험 구간 거래 건수"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF4444"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "type": "barchart",
+      "title": "거래 금액 구간별 이상거래 분포",
+      "description": "X축: 거래 금액 구간 / Y축: 이상거래 건수",
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 10
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "fds-mysql"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n    CASE\n        WHEN t.amount <= 10000 THEN '1만 이하'\n        WHEN t.amount <= 50000 THEN '1만 - 5만'\n        WHEN t.amount < 100000 THEN '5만 - 10만'\n        ELSE '10만 이상'\n    END AS `거래 금액`,\n    COUNT(DISTINCT d.tx_id) AS `이상거래 건수`\nFROM DetectionData d\nINNER JOIN TransactionData t ON t.tx_id = d.tx_id\nWHERE (d.is_suspicious = TRUE OR d.risk_score >= d.threshold)\nGROUP BY\n    CASE\n        WHEN t.amount <= 10000 THEN '1만 이하'\n        WHEN t.amount <= 50000 THEN '1만 - 5만'\n        WHEN t.amount < 100000 THEN '5만 - 10만'\n        ELSE '10만 이상'\n    END,\n    CASE\n        WHEN t.amount <= 10000 THEN 1\n        WHEN t.amount <= 50000 THEN 2\n        WHEN t.amount < 100000 THEN 3\n        ELSE 4\n    END\nORDER BY\n    CASE\n        WHEN t.amount <= 10000 THEN 1\n        WHEN t.amount <= 50000 THEN 2\n        WHEN t.amount < 100000 THEN 3\n        ELSE 4\n    END"
+        }
+      ],
+      "options": {
+        "xField": "거래 금액",
+        "orientation": "vertical",
+        "showValue": "always",
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "axisLabel": "이상거래 건수",
+            "axisPlacement": "auto",
+            "drawStyle": "bars",
+            "lineWidth": 1
+          },
+          "unit": "short"
+        },
+        "overrides": []
       }
     }
   ],
