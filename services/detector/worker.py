@@ -28,6 +28,10 @@ from services.state.redis_client import ENV_FILE, create_redis_client
 
 ROOT = Path(__file__).resolve().parents[2]
 LOG = logging.getLogger("fds.worker")
+# ALREADY_STORED: the API found identical rows from a previous delivery (e.g. a
+# crash after the API commit but before the Kafka offset commit). Different content
+# is still HTTP 409 and stops the worker.
+STORED_STATUSES = {"STORED", "ALREADY_STORED"}
 
 
 class WorkerError(RuntimeError):
@@ -123,10 +127,15 @@ class HttpSink:
             ) from None
         if (
             not isinstance(receipt, dict)
-            or receipt.get("status") != "STORED"
+            or receipt.get("status") not in STORED_STATUSES
             or receipt.get("tx_id") != payload["detection"]["tx_id"]
         ):
             raise WorkerError("API storage receipt did not match the transaction")
+        if receipt["status"] == "ALREADY_STORED":
+            LOG.info(
+                "tx_id=%s already stored with identical content; treating as stored",
+                receipt["tx_id"],
+            )
 
 
 def _reject_constant(value):

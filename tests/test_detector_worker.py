@@ -192,6 +192,44 @@ class HttpAndSettingsTests(unittest.TestCase):
                 {"detection": {"tx_id": "paysim-v1:1"}}
             )
 
+    def _receipt(self, body):
+        response = Mock(status=200)
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.read.return_value = body
+        return response
+
+    def test_already_stored_receipt_counts_as_stored(self):
+        response = self._receipt(
+            b'{"status":"ALREADY_STORED","tx_id":"paysim-v1:1"}'
+        )
+        with patch("services.detector.worker.urlopen", return_value=response):
+            HttpSink("http://localhost/api/data").save(
+                {"detection": {"tx_id": "paysim-v1:1"}}
+            )
+
+    def test_already_stored_receipt_must_match_tx_id(self):
+        response = self._receipt(
+            b'{"status":"ALREADY_STORED","tx_id":"different"}'
+        )
+        with (
+            patch("services.detector.worker.urlopen", return_value=response),
+            self.assertRaises(WorkerError),
+        ):
+            HttpSink("http://localhost/api/data").save(
+                {"detection": {"tx_id": "paysim-v1:1"}}
+            )
+
+    def test_unknown_receipt_status_is_rejected(self):
+        response = self._receipt(b'{"status":"REJECTED","tx_id":"paysim-v1:1"}')
+        with (
+            patch("services.detector.worker.urlopen", return_value=response),
+            self.assertRaises(WorkerError),
+        ):
+            HttpSink("http://localhost/api/data").save(
+                {"detection": {"tx_id": "paysim-v1:1"}}
+            )
+
     def test_http_conflict_is_not_silently_acknowledged(self):
         with (
             patch(
