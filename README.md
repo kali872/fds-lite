@@ -106,7 +106,7 @@ API 소스는 `dashboard/API`의 Spring Boot 프로젝트이며 Java 17을 기�
 }
 ```
 
-`POST /api/data`는 두 테이블에 데이터를 하나의 DB 트랜잭션으로 저장합니다. 필수 값이 없거나 두 `tx_id`가 다르면 요청을 거부하고, 이미 저장된 `tx_id`이면 중복으로 처리합니다.
+`POST /api/data`는 두 테이블에 데이터를 하나의 DB 트랜잭션으로 저장합니다. 필수 값이 없거나 두 `tx_id`가 다르면 요청을 거부하고, 이미 저장된 `tx_id`이면 중복으로 처리합니다. 저장된 내용과 완전히 같은 요청이 다시 오면 `200`과 `ALREADY_STORED`로 응답하고(DB 변경·알림 없음), 내용이 다르면 `409`로 거부합니다.
 
 ### 조회 API
 
@@ -151,7 +151,7 @@ dashboard\cli\dashboard-cli.cmd http://localhost:18080
 curl.exe -i -X POST http://localhost:18080/api/data -H "Content-Type: application/json" -d "{\"detection\":{\"tx_id\":\"cmd-test-0001\",\"risk_score\":0.82,\"threshold\":0.7,\"is_suspicious\":true,\"model_version\":\"lightgbm-v1\",\"processed_at\":\"2026-11-14T08:00:00Z\"},\"transaction\":{\"schema_version\":\"1.0\",\"tx_id\":\"cmd-test-0001\",\"step\":1,\"nameOrig\":\"C1305486145\",\"nameDest\":\"C553264065\",\"type\":\"TRANSFER\",\"amount\":181.0,\"oldbalanceOrg\":181.0}}"
 ```
 
-성공하면 저장 응답이 반환됩니다. 같은 `tx_id`를 다시 보내면 중복 요청으로 거부됩니다. `cmd-test-0001`은 테스트용 ID이므로 실제 데이터에 사용할 때는 고유한 ID로 바꾸세요.
+성공하면 저장 응답이 반환됩니다. 같은 `tx_id`를 내용까지 같게 다시 보내면 `ALREADY_STORED`로 응답하고, 내용이 다르면 `409`로 거부됩니다. `cmd-test-0001`은 테스트용 ID이므로 실제 데이터에 사용할 때는 고유한 ID로 바꾸세요.
 
 ### Grafana
 

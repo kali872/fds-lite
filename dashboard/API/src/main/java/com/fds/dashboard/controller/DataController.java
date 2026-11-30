@@ -47,7 +47,10 @@ public class DataController {
 
         // 이상 거래인 경우에만 별도 Alert 컨테이너로 전달한다.
         // 알림 전송 실패가 이미 완료된 DB 저장을 취소하거나 API 응답을 실패시키지는 않는다.
-        alertClient.notifyIfSuspicious(request);
+        // 같은 요청의 재전송(ALREADY_STORED)은 알림을 다시 보내지 않는다.
+        if ("STORED".equals(receipt.status())) {
+            alertClient.notifyIfSuspicious(request);
+        }
 
         return ResponseEntity.ok(receipt);
     }

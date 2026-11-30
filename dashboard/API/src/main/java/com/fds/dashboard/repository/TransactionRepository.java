@@ -4,6 +4,9 @@ import com.fds.dashboard.dto.TransactionData;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import java.math.BigDecimal;
+import java.util.Optional;
+
 @Repository
 public class TransactionRepository {
 
@@ -20,6 +23,24 @@ public class TransactionRepository {
                 txId
         );
         return Boolean.TRUE.equals(exists);
+    }
+
+    public Optional<TransactionData> findByTxId(String txId) {
+        return jdbcTemplate.query(
+                "SELECT schema_version, tx_id, step, nameOrig, nameDest, type, amount, oldbalanceOrg " +
+                        "FROM TransactionData WHERE tx_id = ?",
+                (rs, rowNum) -> new TransactionData(
+                        rs.getString("schema_version"),
+                        rs.getString("tx_id"),
+                        rs.getInt("step"),
+                        rs.getString("nameOrig"),
+                        rs.getString("nameDest"),
+                        rs.getString("type"),
+                        BigDecimal.valueOf(rs.getDouble("amount")),
+                        BigDecimal.valueOf(rs.getDouble("oldbalanceOrg"))
+                ),
+                txId
+        ).stream().findFirst();
     }
 
     public void insert(TransactionData data) {
