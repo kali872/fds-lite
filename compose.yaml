@@ -132,6 +132,54 @@ services:
       start_period: 10s
     networks: [fds]
 
+  worker:
+    build:
+      context: .
+      dockerfile: infra/python/Dockerfile
+    image: fds-lite-python:local
+    restart: unless-stopped
+    command: [python, -m, services.detector.worker]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-fds.transactions}
+      FDS_RUN_ID: ${FDS_RUN_ID:-test379-v1}
+      KAFKA_GROUP_ID: ${KAFKA_GROUP_ID:-fds-detector-test379-v1}
+      FDS_MODEL_PATH: /app/ml/models/fraud_model.joblib
+      FDS_API_URL: http://api:8080/api/data
+      FDS_API_TIMEOUT: ${FDS_API_TIMEOUT:-10}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Copy .env.example to .env and set REDIS_PASSWORD}
+    volumes:
+      - ./ml/models:/app/ml/models:ro
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+    networks: [fds]
+
+  # One-off sender: docker compose run --rm replayer --rate 100 --limit 1000
+  replayer:
+    profiles: [replay]
+    build:
+      context: .
+      dockerfile: infra/python/Dockerfile
+    image: fds-lite-python:local
+    restart: "no"
+    entrypoint: [python, services/data/replayer.py]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TX_TOPIC: ${KAFKA_TOPIC:-fds.transactions}
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    networks: [fds]
+
   grafana:
     image: grafana/grafana:12.3.0
     restart: unless-stopped
