@@ -66,7 +66,7 @@ class TraceTests(unittest.TestCase):
         stages = logic.trace_stages(self.TX, self.CACHED, det, {"tx_id": "x"})
         self.assertTrue(all(s["done"] for s in stages))
         self.assertTrue(stages[2]["suspicious"])
-        self.assertIn("처음 거래하는 계좌", stages[2]["reasons"][0])
+        self.assertIn("처음 거래하는", stages[2]["reasons"][0])
 
     def test_normal_trace_has_no_alert(self):
         cached = {"status": "evaluated", "features": {"dest_prev_count": 3, "amount_ratio": 0.01},
@@ -80,6 +80,41 @@ class TraceTests(unittest.TestCase):
         stages = logic.trace_stages(dict(self.TX, type="PAYMENT"), cached, None, None)
         self.assertTrue(stages[2]["done"])
         self.assertIsNone(stages[2]["score"])
+
+
+
+class LoadTests(unittest.TestCase):
+    def make(self):
+        import random
+        return logic.LoadGenerator(step=400, run_ms=1_800_000_000_000, rng=random.Random(7))
+
+    def test_generated_transactions_are_valid_unique_and_ordered(self):
+        gen = self.make()
+        ids = []
+        for _ in range(500):
+            tx, key = gen.next()
+            validate_transaction(tx)
+            self.assertEqual(key, tx["nameDest"])
+            ids.append(int(tx["tx_id"].split(":")[1]))
+        self.assertEqual(ids, sorted(set(ids)))
+
+    def test_load_ids_do_not_overlap_single_injection_ids(self):
+        tx, _ = self.make().next()
+        single, _ = logic.build_injection("normal", 400, now_ms=1_800_000_000_000)
+        self.assertNotEqual(tx["tx_id"], single["tx_id"])
+        self.assertGreater(int(tx["tx_id"].split(":")[1]), int(single["tx_id"].split(":")[1]))
+
+    def test_destinations_are_reused_but_bounded(self):
+        gen = self.make()
+        dests = {gen.next()[0]["nameDest"] for _ in range(1000)}
+        self.assertLess(len(dests), 700)
+        self.assertGreater(len(dests), 1)
+
+    def test_clamp_load_limits(self):
+        self.assertEqual(logic.clamp_load(100, 1000), (100, 1000))
+        for rate, count in ((0, 10), (5001, 10), (10, 0), (10, 20001), ("5", 10)):
+            with self.assertRaises(ValueError):
+                logic.clamp_load(rate, count)
 
 
 if __name__ == "__main__":

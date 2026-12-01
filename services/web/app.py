@@ -7,10 +7,11 @@ Reads Kafka offsets, MySQL and Redis (read-only) and writes only to Kafka
 import json
 import logging
 import os
+import random
 import threading
 import time
 from collections import deque
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pymysql
@@ -146,18 +147,20 @@ def stats():
     data.pop("history", None)
     data["history"] = _history()
     data["ready"] = True
+    data["server_time"] = time.time()
     data["error"] = error
     return data
 
 
 @app.get("/api/suspicious")
-def suspicious(limit: int = 8):
+def suspicious(limit: int = 8, since: float = 0.0):
     limit = max(1, min(limit, 50))
+    since_utc = datetime.utcfromtimestamp(max(since, 0.0))
     rows = _query(
         "SELECT d.tx_id, d.risk_score, d.processed_at, t.type, t.amount, t.nameOrig "
         "FROM DetectionData d JOIN TransactionData t ON t.tx_id = d.tx_id "
-        "WHERE d.is_suspicious = 1 ORDER BY d.processed_at DESC LIMIT %s",
-        (limit,),
+        "WHERE d.is_suspicious = 1 AND d.processed_at >= %s ORDER BY d.processed_at DESC LIMIT %s",
+        (since_utc, limit),
     )
     return [
         {"tx_id": r["tx_id"], "score": r["risk_score"], "type": r["type"], "amount": r["amount"],
@@ -166,13 +169,85 @@ def suspicious(limit: int = 8):
     ]
 
 
+_producer_lock = threading.Lock()
+
+
+def _get_producer():
+    global _producer
+    with _producer_lock:
+        if _producer is None:
+            _producer = KafkaProducer(
+                bootstrap_servers=BOOTSTRAP, acks="all", linger_ms=20,
+                key_serializer=lambda k: k.encode("utf-8"),
+                value_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode("utf-8"),
+            )
+        return _producer
+
+
+_load = {"running": False, "sent": 0, "total": 0, "rate": 0, "error": None, "started_at": None}
+_load_stop = threading.Event()
+_load_guard = threading.Lock()
+
+
+def _run_load(rate, count, step):
+    gen = logic.LoadGenerator(step, int(time.time() * 1000), random.Random())
+    try:
+        producer = _get_producer()
+        started = time.monotonic()
+        while _load["sent"] < count and not _load_stop.is_set():
+            due = min(count, int((time.monotonic() - started) * rate) + 1)
+            while _load["sent"] < due:
+                tx, key = gen.next()
+                producer.send(TOPIC, key=key, value=tx)
+                _load["sent"] += 1
+            time.sleep(0.02)
+        producer.flush(timeout=15)
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("load failed: %s", type(exc).__name__)
+        _load["error"] = "Kafka 전송 실패: " + type(exc).__name__
+    finally:
+        _load["running"] = False
+
+
+class LoadRequest(BaseModel):
+    rate: int
+    count: int
+
+
+@app.post("/api/load/start")
+def load_start(body: LoadRequest):
+    try:
+        rate, count = logic.clamp_load(body.rate, body.count)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    with _load_guard:
+        if _load["running"]:
+            raise HTTPException(status_code=409, detail="이미 전송 중입니다.")
+        with _lock:
+            step = (_state["stats"] or {}).get("max_step", 0)
+        _load_stop.clear()
+        _load.update(running=True, sent=0, total=count, rate=rate, error=None, started_at=time.time())
+    threading.Thread(target=_run_load, args=(rate, count, step), daemon=True).start()
+    return dict(_load)
+
+
+@app.post("/api/load/stop")
+def load_stop():
+    _load_stop.set()
+    return dict(_load)
+
+
+@app.get("/api/load")
+def load_status():
+    return dict(_load)
+
+
 class Inject(BaseModel):
     kind: str
 
 
 @app.post("/api/inject")
 def inject(body: Inject):
-    global _producer
     with _lock:
         step = (_state["stats"] or {}).get("max_step", 0)
     try:
@@ -180,13 +255,7 @@ def inject(body: Inject):
     except ValueError:
         raise HTTPException(status_code=400, detail="unknown scenario") from None
     try:
-        if _producer is None:
-            _producer = KafkaProducer(
-                bootstrap_servers=BOOTSTRAP, acks="all",
-                key_serializer=lambda k: k.encode("utf-8"),
-                value_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode("utf-8"),
-            )
-        _producer.send(TOPIC, key=key, value=tx).get(timeout=10)
+        _get_producer().send(TOPIC, key=key, value=tx).get(timeout=10)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=503, detail="Kafka send failed: " + type(exc).__name__) from None
     _injected[tx["tx_id"]] = tx

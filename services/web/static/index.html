@@ -43,6 +43,14 @@
   .list-row{display:grid;grid-template-columns:70px 64px 1fr 56px;gap:8px;padding:9px 4px;border-top:1px solid #E6E9EE;font-size:14px}
   .discord{background:#2B2D31;color:#F2F3F5;border-radius:8px;padding:12px 14px;font-size:14px;line-height:1.6;white-space:pre-line}
   .warn{background:#FFF4E5;border:1px solid #F5C77E;color:#7A4A00;border-radius:8px;padding:10px 14px;font-size:14px}
+  .controls{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:#F8F9FB;margin-bottom:14px}
+  .controls label,.controls legend{font-size:14px;color:var(--mute)}
+  fieldset{border:0;margin:0;padding:0;display:flex;gap:14px;align-items:center}
+  select{min-height:44px;padding:0 10px;border:1px solid #B9C0CB;border-radius:8px;background:#fff;font:inherit;font-size:14px;color:var(--ink)}
+  input[type=radio]{width:18px;height:18px;accent-color:var(--teal)}
+  button.run{background:var(--teal);border-color:var(--teal);color:#fff;font-weight:700;min-width:96px}
+  button.run.stop{background:var(--red);border-color:var(--red)}
+  .progress{font-size:14px}
   [hidden]{display:none!important}
   @media (max-width:980px){.cols{flex-direction:column}.cols>.side{width:100%}.strip{flex-wrap:wrap}.kpis{flex-wrap:wrap}}
 </style>
@@ -59,8 +67,6 @@
         <button type="button" id="mode-explain" aria-pressed="true">설명 모드</button>
         <button type="button" id="mode-load" aria-pressed="false">부하 모드</button>
       </div>
-      <button type="button" id="send-normal">정상 거래 보내기</button>
-      <button type="button" id="send-bad" class="danger">이상 거래 1건 주입</button>
     </div>
   </div>
 
@@ -69,44 +75,59 @@
   <div class="strip" aria-label="처리 단계">
     <div class="card stage"><div class="s">1 · 거래 입력</div><strong>Kafka</strong><div class="n" id="s-kafka">-</div><div class="s" id="s-kafka-sub"></div></div>
     <div class="arrow" aria-hidden="true">›</div>
-    <div class="card stage"><div class="s">2 · 이력 조회</div><strong>Redis</strong><div class="n" id="s-redis">-</div><div class="s">처리 완료(오프셋)</div></div>
+    <div class="card stage"><div class="s">2 · 이력 조회</div><strong>Redis</strong><div class="n" id="s-redis">-</div><div class="s">이력 반영</div></div>
     <div class="arrow" aria-hidden="true">›</div>
     <div class="card stage"><div class="s">3 · 위험 점수</div><strong>LightGBM 모델</strong><div class="n" id="s-model">-</div><div class="s">이체·인출만 판정</div></div>
     <div class="arrow" aria-hidden="true">›</div>
-    <div class="card stage"><div class="s">4 · 저장</div><strong>API · MySQL</strong><div class="n" id="s-db">-</div><div class="s">중복은 건너뜀</div></div>
+    <div class="card stage"><div class="s">4 · 저장</div><strong>API · MySQL</strong><div class="n" id="s-db">-</div><div class="s">중복 제외</div></div>
     <div class="arrow" aria-hidden="true">›</div>
-    <div class="card stage"><div class="s">5 · 알림</div><strong>Discord</strong><div class="n" id="s-alert" style="color:var(--red)">-</div><div class="s">이상 거래 알림 요청</div></div>
+    <div class="card stage"><div class="s">5 · 알림</div><strong>Discord</strong><div class="n" id="s-alert" style="color:var(--red)">-</div><div class="s">알림 요청</div></div>
   </div>
 
   <div class="cols">
     <div class="main">
       <section id="explain" class="card" aria-label="거래 한 건 따라가기">
-        <div class="row" style="margin-bottom:12px"><h2>거래 한 건 따라가기</h2><span class="muted" id="trace-id"></span></div>
-        <p class="muted" id="trace-empty">오른쪽 위 버튼으로 거래를 보내면 이곳에 5단계 진행 상황이 나타납니다.</p>
+        <div class="row" style="margin-bottom:12px"><h2>거래 1건 추적</h2><span class="muted" id="trace-id"></span></div>
+        <div class="controls">
+          <fieldset><legend>거래 종류</legend>
+            <label><input type="radio" name="kind" value="suspicious" checked> 이상 거래</label>
+            <label><input type="radio" name="kind" value="normal"> 정상 거래</label>
+          </fieldset>
+          <button type="button" id="run-explain" class="run">실행</button>
+        </div>
+        <p class="muted" id="trace-empty">실행 버튼을 누르면 거래 1건이 전송되고 5단계 진행 상황이 표시됩니다.</p>
         <div id="trace"></div>
       </section>
       <section id="load" class="card" aria-label="처리 현황" hidden>
+        <div class="controls">
+          <label for="rate">전송 속도</label>
+          <select id="rate"><option value="100">100건/초</option><option value="1000">1,000건/초</option><option value="5000">5,000건/초</option></select>
+          <label for="count">총 건수</label>
+          <select id="count"><option value="1000">1,000건</option><option value="5000">5,000건</option><option value="10000">10,000건</option></select>
+          <button type="button" id="run-load" class="run">실행</button>
+          <span class="progress" id="load-progress" aria-live="polite">대기 중</span>
+        </div>
         <div class="kpis" style="margin-bottom:16px">
-          <div class="card"><div class="muted">들어오는 속도</div><div class="v"><span id="k-in">0</span><small class="muted"> 건/초</small></div></div>
+          <div class="card"><div class="muted">입력 속도</div><div class="v"><span id="k-in">0</span><small class="muted"> 건/초</small></div></div>
           <div class="card"><div class="muted">처리 속도</div><div class="v"><span id="k-done">0</span><small class="muted"> 건/초</small></div></div>
-          <div class="card"><div class="muted">대기 중</div><div class="v"><span id="k-lag">0</span><small class="muted"> 건</small></div></div>
+          <div class="card"><div class="muted">대기</div><div class="v"><span id="k-lag">0</span><small class="muted"> 건</small></div></div>
           <div class="card"><div class="muted">이상 거래 비율</div><div class="v"><span id="k-ratio">0</span><small class="muted"> %</small></div></div>
         </div>
-        <div class="row"><h2>최근 1분 · 들어온 거래 vs 처리한 거래</h2>
+        <div class="row"><h2>최근 1분 · 입력 vs 처리</h2>
           <span class="muted"><span style="color:#8A93A1">━</span> 들어옴 &nbsp; <span style="color:var(--teal)">━</span> 처리됨</span></div>
         <svg id="chart" viewBox="0 0 760 260" role="img" aria-label="최근 1분 동안 들어온 거래와 처리한 거래의 초당 건수" style="width:100%;height:260px"></svg>
-        <p class="muted">두 선의 간격이 벌어지면 처리가 밀리고 있다는 뜻입니다.</p>
+        <p class="muted">두 선의 간격 = 처리 지연</p>
       </section>
     </div>
     <div class="side">
       <section class="card" aria-label="이상 거래 목록">
-        <h2 style="margin-bottom:8px">최근 이상 거래</h2>
-        <div id="bad-list"><p class="muted">아직 없습니다.</p></div>
+        <h2 style="margin-bottom:8px">이상 거래</h2>
+        <div id="bad-list"><p class="muted">없음</p></div>
       </section>
       <section class="card" aria-label="Discord 알림 미리보기">
-        <div class="row" style="margin-bottom:10px"><h2>Discord 알림 미리보기</h2></div>
-        <div class="discord" id="discord">이상 거래가 저장되면 이런 알림이 나갑니다.</div>
-        <p class="muted" style="margin-top:8px;font-size:12px">실제 전송은 서버에 Webhook이 설정된 경우에만 됩니다.</p>
+        <div class="row" style="margin-bottom:10px"><h2>Discord 알림</h2></div>
+        <div class="discord" id="discord">이상 거래 저장 시 표시</div>
+        <p class="muted" style="margin-top:8px;font-size:12px">미리보기 · 실제 전송은 Webhook 설정 시</p>
       </section>
     </div>
   </div>
@@ -117,15 +138,18 @@
   var $ = function (id) { return document.getElementById(id); };
   var fmt = function (n) { return Number(n).toLocaleString("ko-KR"); };
   var tracing = null, traceTimer = null;
+  var last = null;          // latest /api/stats
+  var base = null;          // counts at the last run start (idle: follows current counts)
+  var frozen = false;       // true after the first 실행
+  var since = 0;            // server time of the last 실행; the bad-transaction list shows only newer ones
+  var COUNTS = ["kafka_in", "kafka_done", "detected", "stored", "suspicious"];
 
   function setMode(load) {
     $("mode-load").setAttribute("aria-pressed", String(load));
     $("mode-explain").setAttribute("aria-pressed", String(!load));
     $("load").hidden = !load;
     $("explain").hidden = load;
-    $("subtitle").textContent = load
-      ? "거래가 많이 들어올 때는 한 건씩 대신 전체 흐름과 이상 거래만 보여줍니다."
-      : "거래 한 건이 5단계를 거쳐 판정되는 과정을 차근차근 보여줍니다.";
+    $("subtitle").textContent = load ? "대량 거래의 처리 현황과 이상 거래" : "거래 1건의 5단계 처리 과정";
   }
   $("mode-explain").onclick = function () { setMode(false); };
   $("mode-load").onclick = function () { setMode(true); };
@@ -137,26 +161,44 @@
     if (cls) e.className = cls;
     return e;
   }
+  function showProblem(msg) {
+    var p = $("problem");
+    p.hidden = !msg;
+    p.textContent = msg || "";
+  }
+
+  // 실행을 누르면 그 시점의 누적 건수를 기준(0)으로 삼아 "이번 실행" 건수만 보여준다.
+  function startRun() {
+    if (!last) return false;
+    base = {};
+    COUNTS.forEach(function (k) { base[k] = last[k]; });
+    since = last.server_time;
+    frozen = true;
+    renderBad([]);
+    return true;
+  }
+  function delta(k) { return base ? Math.max(last[k] - base[k], 0) : 0; }
 
   function renderStats(s) {
-    var problem = $("problem");
-    if (!s.ready) {
-      problem.hidden = false;
-      problem.textContent = "데이터를 불러오는 중입니다. (" + (s.error || "서비스 준비 중") + ")";
-      return;
+    if (!s.ready) { showProblem("데이터 불러오는 중 (" + (s.error || "서비스 준비 중") + ")"); return; }
+    last = s;
+    if (!frozen) {
+      base = {};
+      COUNTS.forEach(function (k) { base[k] = s[k]; });
+      since = s.server_time;
     }
-    problem.hidden = !s.error;
-    if (s.error) problem.textContent = "일부 데이터를 읽지 못했습니다: " + s.error;
-    $("s-kafka").textContent = fmt(s.kafka_in);
+    showProblem(s.error ? "데이터 일부 조회 실패: " + s.error : "");
+    $("s-kafka").textContent = fmt(delta("kafka_in"));
     $("s-kafka-sub").textContent = "대기 " + fmt(s.lag) + "건";
-    $("s-redis").textContent = fmt(s.kafka_done);
-    $("s-model").textContent = fmt(s.detected);
-    $("s-db").textContent = fmt(s.stored);
-    $("s-alert").textContent = fmt(s.suspicious);
+    $("s-redis").textContent = fmt(delta("kafka_done"));
+    $("s-model").textContent = fmt(delta("detected"));
+    $("s-db").textContent = fmt(delta("stored"));
+    $("s-alert").textContent = fmt(delta("suspicious"));
     $("k-in").textContent = s.in_rate;
     $("k-done").textContent = s.done_rate;
     $("k-lag").textContent = fmt(s.lag);
-    $("k-ratio").textContent = s.detected ? (100 * s.suspicious / s.detected).toFixed(2) : "0";
+    var d = delta("detected");
+    $("k-ratio").textContent = d ? (100 * delta("suspicious") / d).toFixed(2) : "0";
     drawChart(s.history || []);
   }
 
@@ -191,13 +233,15 @@
   function renderBad(rows) {
     var box = $("bad-list");
     box.textContent = "";
-    if (!rows.length) { box.appendChild(el("p", "아직 없습니다.", "muted")); return; }
+    if (!rows.length) { box.appendChild(el("p", "없음", "muted")); return; }
     rows.forEach(function (r) {
       var row = el("div", null, "list-row");
       row.appendChild(el("span", r.time));
       row.appendChild(el("span", r.type));
       row.appendChild(el("span", fmt(r.amount)));
-      row.appendChild(el("strong", Number(r.score).toFixed(2), null)).style.color = "#B42318";
+      var score = el("strong", Number(r.score).toFixed(2));
+      score.style.color = "#B42318";
+      row.appendChild(score);
       box.appendChild(row);
     });
     var r0 = rows[0];
@@ -211,8 +255,7 @@
     box.textContent = "";
     t.stages.forEach(function (st, i) {
       var bad = st.key === "model" && st.suspicious;
-      var cls = "step " + (st.done ? (bad ? "bad" : "done") : "pending");
-      var row = el("div", null, cls);
+      var row = el("div", null, "step " + (st.done ? (bad ? "bad" : "done") : "pending"));
       row.appendChild(el("span", String(i + 1), "dot"));
       var body = el("div", null, "body");
       body.appendChild(el("strong", st.title));
@@ -224,45 +267,74 @@
         bar.appendChild(fill); bar.appendChild(mark); body.appendChild(bar);
         (st.reasons || []).forEach(function (r) { body.appendChild(el("div", "· " + r, "muted")); });
       }
-      if (!st.done) body.appendChild(el("div", "기다리는 중…", "muted"));
+      if (!st.done) body.appendChild(el("div", "대기", "muted"));
       row.appendChild(body);
       box.appendChild(row);
     });
+    var model = t.stages[2];
     return t.stages.every(function (s) { return s.done; }) ||
-      (t.stages[2].done && t.stages[2].suspicious === null && t.stages[2].text);
+      (model.done && model.suspicious === null) ||
+      (t.stages[3].done && model.suspicious === false);
   }
 
   function pollTrace() {
     if (!tracing) return;
     fetch("/api/trace/" + encodeURIComponent(tracing)).then(function (r) { return r.json(); }).then(function (t) {
-      var finished = renderTrace(t);
-      if (finished) { tracing = null; return; }
+      if (renderTrace(t)) { tracing = null; return; }
       traceTimer = setTimeout(pollTrace, 700);
     }).catch(function () { traceTimer = setTimeout(pollTrace, 2000); });
   }
 
-  function send(kind, button) {
+  // 설명 모드 실행: 선택한 종류의 거래 1건 전송
+  $("run-explain").onclick = function () {
+    var button = this;
+    if (!startRun()) { showProblem("데이터 불러오는 중, 잠시 후 다시 실행"); return; }
+    var kind = document.querySelector('input[name="kind"]:checked').value;
     button.disabled = true;
     fetch("/api/inject", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: kind }) })
-      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function (res) {
         clearTimeout(traceTimer);
         tracing = res.tx_id;
-        setMode(false);
         pollTrace();
       })
-      .catch(function (e) {
-        $("problem").hidden = false;
-        $("problem").textContent = "거래를 보내지 못했습니다. (" + e.message + ")";
-      })
+      .catch(function (e) { showProblem("거래 전송 실패 (" + e.message + ")"); })
       .then(function () { button.disabled = false; });
+  };
+
+  // 부하 모드 실행/중지
+  var loadRunning = false;
+  function renderLoad(l) {
+    loadRunning = !!l.running;
+    var b = $("run-load");
+    b.textContent = loadRunning ? "중지" : "실행";
+    b.classList.toggle("stop", loadRunning);
+    $("rate").disabled = $("count").disabled = loadRunning;
+    var text = "대기 중";
+    if (l.running) text = "전송 중 " + fmt(l.sent) + " / " + fmt(l.total) + "건 (" + fmt(l.rate) + "건/초)";
+    else if (l.error) text = l.error;
+    else if (l.total) text = "전송 종료 " + fmt(l.sent) + " / " + fmt(l.total) + "건";
+    $("load-progress").textContent = text;
   }
-  $("send-normal").onclick = function () { send("normal", this); };
-  $("send-bad").onclick = function () { send("suspicious", this); };
+  $("run-load").onclick = function () {
+    if (loadRunning) {
+      fetch("/api/load/stop", { method: "POST" }).catch(function () {});
+      return;
+    }
+    if (!startRun()) { showProblem("데이터 불러오는 중, 잠시 후 다시 실행"); return; }
+    var body = JSON.stringify({ rate: parseInt($("rate").value, 10), count: parseInt($("count").value, 10) });
+    fetch("/api/load/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: body })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || r.status); return j; }); })
+      .then(renderLoad)
+      .catch(function (e) { showProblem("전송 시작 실패 (" + e.message + ")"); });
+  };
 
   function tick() {
     fetch("/api/stats").then(function (r) { return r.json(); }).then(renderStats).catch(function () {});
-    fetch("/api/suspicious?limit=8").then(function (r) { return r.json(); }).then(renderBad).catch(function () {});
+    fetch("/api/load").then(function (r) { return r.json(); }).then(renderLoad).catch(function () {});
+    if (frozen) {
+      fetch("/api/suspicious?limit=8&since=" + since).then(function (r) { return r.json(); }).then(renderBad).catch(function () {});
+    }
   }
   tick();
   setInterval(tick, 1500);
