@@ -8,7 +8,7 @@
   ],
   "timezone": "utc",
   "schemaVersion": 41,
-  "version": 2,
+  "version": 4,
   "refresh": "30s",
   "time": {
     "from": "now-24h",
@@ -18,12 +18,12 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "총 거래 건수",
+      "title": "판정 거래 건수",
       "gridPos": {
-        "h": 5,
-        "w": 8,
         "x": 0,
-        "y": 0
+        "y": 0,
+        "w": 6,
+        "h": 5
       },
       "datasource": {
         "type": "mysql",
@@ -50,37 +50,14 @@
         "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "auto"
-      }
-    },
-    {
-      "id": 4,
-      "type": "barchart",
-      "title": "유형별 거래 건수",
-      "gridPos": {
-        "h": 10,
-        "w": 16,
-        "x": 8,
-        "y": 0
       },
-      "datasource": {
-        "type": "mysql",
-        "uid": "fds-mysql"
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "format": "table",
-          "rawQuery": true,
-          "rawSql": "SELECT type, COUNT(*) AS transaction_count FROM TransactionData GROUP BY type ORDER BY transaction_count DESC"
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FFFFFF"
+          }
         }
-      ],
-      "options": {
-        "xField": "type",
-        "legend": {
-          "showLegend": false
-        },
-        "orientation": "horizontal",
-        "showValue": "always"
       }
     },
     {
@@ -88,10 +65,10 @@
       "type": "stat",
       "title": "이상거래 판정 건수",
       "gridPos": {
-        "h": 5,
-        "w": 8,
-        "x": 0,
-        "y": 5
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 5
       },
       "datasource": {
         "type": "mysql",
@@ -118,6 +95,448 @@
         "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "auto"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FFFFFF"
+          }
+        }
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "판정 정밀도",
+      "description": "모델이 is_suspicious=TRUE로 판정한 거래 중 실제 사기(isFraud=TRUE)의 비율",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "fds-mysql"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n    100.0 * COUNT(DISTINCT CASE\n        WHEN g.isFraud = TRUE THEN d.tx_id\n    END) / NULLIF(COUNT(DISTINCT d.tx_id), 0) AS precision_pct\nFROM DetectionData d\nINNER JOIN TransactionData t ON t.tx_id = d.tx_id\nINNER JOIN GroundTruthData g ON g.tx_id = d.tx_id\nWHERE d.is_suspicious = TRUE"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FFFFFF"
+          },
+          "unit": "percent",
+          "decimals": 2,
+          "min": 0,
+          "max": 100,
+          "displayName": "판정 정밀도"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "이상거래 탐지율",
+      "description": "입력된 거래 중 실제 사기인 거래 가운데 모델이 is_suspicious=TRUE로 판정한 비율. 모델 미평가 거래는 미탐지로 계산",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "fds-mysql"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n    100.0 * COUNT(DISTINCT CASE\n        WHEN d.is_suspicious = TRUE THEN t.tx_id\n    END) / NULLIF(COUNT(DISTINCT t.tx_id), 0) AS detection_rate_pct\nFROM TransactionData t\nINNER JOIN GroundTruthData g\n    ON g.tx_id = t.tx_id\n   AND g.isFraud = TRUE\nLEFT JOIN DetectionData d ON d.tx_id = t.tx_id"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "auto",
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FFFFFF"
+          },
+          "unit": "percent",
+          "decimals": 2,
+          "min": 0,
+          "max": 100,
+          "displayName": "이상거래 탐지율"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "piechart",
+      "title": "거래 유형 분류",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 12,
+        "h": 10
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "fds-mysql"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n    CASE\n        WHEN type = 'TRANSFER' THEN '이체'\n        WHEN type = 'CASH_OUT' THEN '현금 인출'\n        ELSE type\n    END AS transaction_type,\n    COUNT(*) AS transaction_count\nFROM TransactionData\nGROUP BY transaction_type\nORDER BY transaction_count DESC"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": true,
+          "calcs": [],
+          "fields": ""
+        },
+        "pieType": "pie",
+        "tooltip": {
+          "mode": "single",
+          "sort": "desc"
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "right",
+          "values": [
+            "value",
+            "percent"
+          ]
+        },
+        "displayLabels": [
+          "name",
+          "percent"
+        ]
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "이체"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#E96BA8"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "현금 인출"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#72CFF5"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "type": "barchart",
+      "title": "위험 점수별 거래 분포",
+      "description": "risk_score만 기준으로 0.1 단위의 10개 구간을 집계하며, 각 구간은 초록색에서 빨간색으로 이어지는 고유 색상으로 표시",
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 9
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "fds-mysql"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n    risk_score_range,\n    CASE WHEN score_bucket = 0 THEN transaction_count END AS `0.0 - 0.1`,\n    CASE WHEN score_bucket = 1 THEN transaction_count END AS `0.1 - 0.2`,\n    CASE WHEN score_bucket = 2 THEN transaction_count END AS `0.2 - 0.3`,\n    CASE WHEN score_bucket = 3 THEN transaction_count END AS `0.3 - 0.4`,\n    CASE WHEN score_bucket = 4 THEN transaction_count END AS `0.4 - 0.5`,\n    CASE WHEN score_bucket = 5 THEN transaction_count END AS `0.5 - 0.6`,\n    CASE WHEN score_bucket = 6 THEN transaction_count END AS `0.6 - 0.7`,\n    CASE WHEN score_bucket = 7 THEN transaction_count END AS `0.7 - 0.8`,\n    CASE WHEN score_bucket = 8 THEN transaction_count END AS `0.8 - 0.9`,\n    CASE WHEN score_bucket = 9 THEN transaction_count END AS `0.9 - 1.0`\nFROM (\n    SELECT\n        score_bucket,\n        CONCAT(\n            FORMAT(score_bucket / 10, 1),\n            ' - ',\n            FORMAT((score_bucket + 1) / 10, 1)\n        ) AS risk_score_range,\n        COUNT(*) AS transaction_count\n    FROM (\n        SELECT\n            FLOOR(LEAST(GREATEST(risk_score, 0), 0.999999) * 10) AS score_bucket\n        FROM DetectionData\n    ) AS scored\n    GROUP BY score_bucket\n) AS bucketed\nORDER BY score_bucket"
+        }
+      ],
+      "options": {
+        "xField": "risk_score_range",
+        "orientation": "vertical",
+        "showValue": "always",
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "axisLabel": "위험 점수 구간",
+            "axisPlacement": "auto",
+            "drawStyle": "bars",
+            "lineWidth": 1
+          },
+          "unit": "short"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "0.0 - 0.1"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00FF00"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "0.1 - 0.2"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#33E600"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "0.2 - 0.3"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#66CC00"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "0.3 - 0.4"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#99B300"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "0.4 - 0.5"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#CC9900"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "0.5 - 0.6"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#E68000"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "0.6 - 0.7"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF6600"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "0.7 - 0.8"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF4D00"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "0.8 - 0.9"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF3300"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "0.9 - 1.0"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF0000"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "type": "barchart",
+      "title": "거래 금액 구간별 이상거래 분포",
+      "description": "이상거래로 판정된 거래를 금액 기준 6개 구간으로 분류한 건수",
+      "gridPos": {
+        "x": 12,
+        "y": 5,
+        "w": 12,
+        "h": 10
+      },
+      "datasource": {
+        "type": "mysql",
+        "uid": "fds-mysql"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT\n    CASE\n        WHEN t.amount <= 10000 THEN '1만 이하'\n        WHEN t.amount <= 50000 THEN '1만 - 5만'\n        WHEN t.amount < 100000 THEN '5만 - 10만'\n        WHEN t.amount < 500000 THEN '10만 - 50만'\n        WHEN t.amount < 1000000 THEN '50만 - 100만'\n        ELSE '100만 이상'\n    END AS `거래 금액`,\n    COUNT(DISTINCT d.tx_id) AS `이상거래 건수`\nFROM DetectionData d\nINNER JOIN TransactionData t ON t.tx_id = d.tx_id\nWHERE (d.is_suspicious = TRUE OR d.risk_score >= d.threshold)\nGROUP BY\n    CASE\n        WHEN t.amount <= 10000 THEN '1만 이하'\n        WHEN t.amount <= 50000 THEN '1만 - 5만'\n        WHEN t.amount < 100000 THEN '5만 - 10만'\n        WHEN t.amount < 500000 THEN '10만 - 50만'\n        WHEN t.amount < 1000000 THEN '50만 - 100만'\n        ELSE '100만 이상'\n    END,\n    CASE\n        WHEN t.amount <= 10000 THEN 1\n        WHEN t.amount <= 50000 THEN 2\n        WHEN t.amount < 100000 THEN 3\n        WHEN t.amount < 500000 THEN 4\n        WHEN t.amount < 1000000 THEN 5\n        ELSE 6\n    END\nORDER BY\n    CASE\n        WHEN t.amount <= 10000 THEN 1\n        WHEN t.amount <= 50000 THEN 2\n        WHEN t.amount < 100000 THEN 3\n        WHEN t.amount < 500000 THEN 4\n        WHEN t.amount < 1000000 THEN 5\n        ELSE 6\n    END"
+        }
+      ],
+      "options": {
+        "xField": "거래 금액",
+        "orientation": "vertical",
+        "showValue": "always",
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "axisLabel": "이상거래 건수",
+            "axisPlacement": "auto",
+            "drawStyle": "bars",
+            "lineWidth": 1
+          },
+          "unit": "short"
+        },
+        "overrides": []
       }
     }
   ],
