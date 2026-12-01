@@ -4,70 +4,78 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FDS-Lite 이상거래 탐지</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
-  :root{--ink:#1B1F24;--mute:#566070;--line:#D5D9E0;--bg:#F4F5F7;--teal:#0F766E;--red:#B42318;--amber:#B54708}
+  :root{--ink:#191F28;--mute:#6B7684;--faint:#8B95A1;--line:#E5E8EB;--bg:#F2F4F6;--blue:#3182F6;--blue-bg:#E8F3FF;--red:#F04452;--red-bg:#FFEBEE;--amber:#FF9F00;--card:#fff}
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Noto Sans KR","Apple SD Gothic Neo",system-ui,sans-serif}
-  main{max-width:1320px;margin:0 auto;padding:28px 32px 40px;display:flex;flex-direction:column;gap:20px}
-  h1{margin:0;font-size:26px} h2{margin:0;font-size:18px}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;letter-spacing:-0.01em;-webkit-font-smoothing:antialiased}
+  main{max-width:1180px;margin:0 auto;padding:32px 24px 56px;display:flex;flex-direction:column;gap:20px}
+  h1{margin:0;font-size:28px;font-weight:800;letter-spacing:-0.03em} h2{margin:0;font-size:20px;font-weight:700;letter-spacing:-0.02em}
   p{margin:0}
   .muted{color:var(--mute)}
   .row{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
-  .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px}
-  button{min-height:44px;padding:0 18px;border-radius:8px;border:1px solid #B9C0CB;background:#fff;color:var(--ink);font:500 14px inherit;font-family:inherit;cursor:pointer}
-  button.danger{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
-  button:disabled{opacity:.5;cursor:default}
-  .seg{display:flex;border:1px solid #B9C0CB;border-radius:8px;overflow:hidden;background:#fff}
-  .seg button{border:0;border-radius:0}
-  .seg button[aria-pressed="true"]{background:var(--teal);color:#fff;font-weight:700}
-  .strip{display:flex;gap:8px;align-items:stretch}
-  .stage{flex:1;min-width:0}
-  .stage .n{font-size:22px;font-weight:700}
-  .stage .s{font-size:12px;color:var(--mute)}
-  .arrow{width:18px;display:flex;align-items:center;justify-content:center;color:#8A93A1;font-size:20px}
-  .kpis{display:flex;gap:16px}
-  .kpis .card{flex:1}
-  .kpis .v{font-size:28px;font-weight:700}
-  .cols{display:flex;gap:24px;align-items:flex-start}
+  .card{background:var(--card);border:0;border-radius:20px;padding:24px 26px}
+  .num{font-variant-numeric:tabular-nums}
+  button{min-height:48px;padding:0 20px;border-radius:14px;border:0;background:#E5E8EB;color:#333D4B;font:600 15px inherit;font-family:inherit;cursor:pointer;transition:background .15s}
+  button:hover{background:#D1D6DB}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #90C2FF;outline-offset:2px}
+  button:disabled{opacity:.45;cursor:default}
+  .tabs{display:flex;gap:24px;border-bottom:1px solid var(--line)}
+  .tabs button{background:none;border-radius:0;min-height:48px;padding:0 2px;font-size:17px;font-weight:600;color:var(--faint);border-bottom:3px solid transparent;margin-bottom:-1px}
+  .tabs button:hover{background:none;color:var(--mute)}
+  .tabs button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--ink);font-weight:700}
+  .strip{display:flex;gap:10px;align-items:stretch}
+  .stage{flex:1;min-width:0;padding:20px 20px 18px}
+  .stage .s{font-size:13px;color:var(--faint);font-weight:500}
+  .stage strong{display:block;font-size:15px;margin-top:2px;color:var(--mute);font-weight:600}
+  .stage .n{font-size:30px;font-weight:800;margin-top:10px;letter-spacing:-0.03em;font-variant-numeric:tabular-nums}
+  .arrow{display:none}
+  .kpis{display:flex;gap:12px;margin-bottom:22px}
+  .kpis .card{flex:1;background:#F9FAFB;padding:18px 20px}
+  .kpis .v{font-size:30px;font-weight:800;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;margin-top:4px}
+  .kpis small{font-size:14px;font-weight:500}
+  .cols{display:flex;gap:20px;align-items:flex-start}
   .cols>.main{flex:1;min-width:0;display:flex;flex-direction:column;gap:16px}
-  .cols>.side{width:420px;flex:none;display:flex;flex-direction:column;gap:16px}
-  .step{display:flex;gap:14px;align-items:flex-start;margin-bottom:10px}
-  .dot{flex:none;width:30px;height:30px;border-radius:15px;background:#B9C0CB;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px}
-  .step.done .dot{background:var(--teal)} .step.bad .dot{background:var(--red)}
-  .step .body{flex:1;border:1px solid var(--line);border-radius:12px;padding:10px 16px;background:#fff}
-  .step.pending .body{opacity:.55}
-  .step.bad .body{border:2px solid var(--red)}
-  .bar{height:10px;border-radius:5px;background:#E1E5EB;position:relative;margin:8px 0 4px}
+  .cols>.side{width:380px;flex:none;display:flex;flex-direction:column;gap:16px}
+  .step{display:flex;gap:16px;align-items:flex-start;padding:14px 0;position:relative}
+  .step+.step{border-top:1px solid #F2F4F6}
+  .dot{flex:none;width:32px;height:32px;border-radius:16px;background:#E5E8EB;color:#8B95A1;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
+  .step.done .dot{background:var(--blue);color:#fff} .step.bad .dot{background:var(--red);color:#fff}
+  .step .body{flex:1;min-height:32px}
+  .step .body strong{font-size:17px;font-weight:700;display:block}
+  .step .body .muted{font-size:15px;margin-top:2px}
+  .step.pending .body strong{color:var(--faint);font-weight:600}
+  .step.pending .body .muted{color:#B0B8C1}
+  .bar{height:10px;border-radius:5px;background:#F2F4F6;position:relative;margin:12px 0 8px}
   .bar i{position:absolute;left:0;top:0;height:10px;border-radius:5px;background:var(--red)}
-  .bar b{position:absolute;top:-4px;width:2px;height:18px;background:var(--ink)}
-  .list-row{display:grid;grid-template-columns:70px 64px 1fr 56px;gap:8px;padding:9px 4px;border-top:1px solid #E6E9EE;font-size:14px}
-  .discord{background:#2B2D31;color:#F2F3F5;border-radius:8px;padding:12px 14px;font-size:14px;line-height:1.6;white-space:pre-line}
-  .warn{background:#FFF4E5;border:1px solid #F5C77E;color:#7A4A00;border-radius:8px;padding:10px 14px;font-size:14px}
-  .controls{display:flex;gap:16px;align-items:center;flex-wrap:wrap;padding:12px 16px;border:1px solid var(--line);border-radius:10px;background:#F8F9FB;margin-bottom:14px}
-  .controls label,.controls legend{font-size:14px;color:var(--mute)}
-  fieldset{border:0;margin:0;padding:0;display:flex;gap:14px;align-items:center}
-  select{min-height:44px;padding:0 10px;border:1px solid #B9C0CB;border-radius:8px;background:#fff;font:inherit;font-size:14px;color:var(--ink)}
-  input[type=radio]{width:18px;height:18px;accent-color:var(--teal)}
-  button.run{background:var(--teal);border-color:var(--teal);color:#fff;font-weight:700;min-width:96px}
-  button.run.stop{background:var(--red);border-color:var(--red)}
-  .progress{font-size:14px}
+  .bar b{position:absolute;top:-4px;width:3px;height:18px;border-radius:2px;background:var(--ink)}
+  .list-row{display:grid;grid-template-columns:72px 76px 1fr 52px;gap:8px;padding:14px 0;border-top:1px solid #F2F4F6;font-size:15px;font-variant-numeric:tabular-nums}
+  .list-row strong{color:var(--red)}
+  .discord{background:#2B2D31;color:#F2F3F5;border-radius:14px;padding:16px 18px;font-size:14px;line-height:1.7;white-space:pre-line}
+  .warn{background:#FFF4E5;color:#B25E00;border-radius:14px;padding:14px 18px;font-size:15px;font-weight:500}
+  .controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:16px 18px;border-radius:16px;background:#F9FAFB;margin-bottom:18px}
+  .controls label,.controls legend{font-size:15px;color:var(--mute);font-weight:500}
+  fieldset{border:0;margin:0;padding:0;display:flex;gap:16px;align-items:center}
+  fieldset label{display:flex;align-items:center;gap:8px;color:var(--ink);font-weight:600;cursor:pointer}
+  select{min-height:48px;padding:0 14px;border:0;border-radius:12px;background:#E5E8EB;font:inherit;font-size:15px;font-weight:600;color:var(--ink)}
+  input[type=radio]{width:20px;height:20px;accent-color:var(--blue)}
+  button.run{background:var(--blue);color:#fff;font-weight:700;min-width:104px;margin-left:auto}
+  button.run:hover{background:#1B64DA}
+  button.run.stop{background:var(--red)} button.run.stop:hover{background:#D93A47}
+  .progress{font-size:15px;font-weight:600;color:var(--mute)}
   [hidden]{display:none!important}
-  @media (max-width:980px){.cols{flex-direction:column}.cols>.side{width:100%}.strip{flex-wrap:wrap}.kpis{flex-wrap:wrap}}
+  @media (max-width:980px){.cols{flex-direction:column}.cols>.side{width:100%}.strip{flex-wrap:wrap}.stage{flex:1 1 150px}.kpis{flex-wrap:wrap}}
 </style>
 </head>
 <body>
 <main>
-  <div class="row">
-    <div>
-      <h1>FDS-Lite 이상거래 탐지</h1>
-      <p class="muted" id="subtitle"></p>
-    </div>
-    <div class="row" style="gap:12px">
-      <div class="seg" role="group" aria-label="화면 모드">
-        <button type="button" id="mode-explain" aria-pressed="true">설명 모드</button>
-        <button type="button" id="mode-load" aria-pressed="false">부하 모드</button>
-      </div>
-    </div>
+  <header>
+    <h1>FDS-Lite 이상거래 탐지</h1>
+    <p class="muted" id="subtitle" style="margin-top:6px;font-size:16px"></p>
+  </header>
+  <div class="tabs" role="group" aria-label="화면 모드">
+    <button type="button" id="mode-explain" aria-pressed="true">설명 모드</button>
+    <button type="button" id="mode-load" aria-pressed="false">부하 모드</button>
   </div>
 
   <div id="problem" class="warn" hidden></div>
@@ -114,7 +122,7 @@
           <div class="card"><div class="muted">이상 거래 비율</div><div class="v"><span id="k-ratio">0</span><small class="muted"> %</small></div></div>
         </div>
         <div class="row"><h2>최근 1분 · 입력 vs 처리</h2>
-          <span class="muted"><span style="color:#8A93A1">━</span> 들어옴 &nbsp; <span style="color:var(--teal)">━</span> 처리됨</span></div>
+          <span class="muted"><span style="color:#B0B8C1">━</span> 들어옴 &nbsp; <span style="color:var(--teal)">━</span> 처리됨</span></div>
         <svg id="chart" viewBox="0 0 760 260" role="img" aria-label="최근 1분 동안 들어온 거래와 처리한 거래의 초당 건수" style="width:100%;height:260px"></svg>
         <p class="muted">두 선의 간격 = 처리 지연</p>
       </section>
@@ -213,13 +221,13 @@
       var y = y1 - (y1 - y0) * f;
       var l = document.createElementNS(ns, "line");
       l.setAttribute("x1", x0); l.setAttribute("x2", x1); l.setAttribute("y1", y); l.setAttribute("y2", y);
-      l.setAttribute("stroke", "#E6E9EE"); svg.appendChild(l);
+      l.setAttribute("stroke", "#F2F4F6"); svg.appendChild(l);
       var t = document.createElementNS(ns, "text");
       t.setAttribute("x", x0 - 6); t.setAttribute("y", y + 4); t.setAttribute("text-anchor", "end");
-      t.setAttribute("font-size", "12"); t.setAttribute("fill", "#566070"); t.textContent = Math.round(max * f);
+      t.setAttribute("font-size", "12"); t.setAttribute("fill", "#8B95A1"); t.textContent = Math.round(max * f);
       svg.appendChild(t);
     });
-    [["in", "#8A93A1"], ["done", "#0F766E"]].forEach(function (series) {
+    [["in", "#B0B8C1"], ["done", "#3182F6"]].forEach(function (series) {
       if (points.length < 2) return;
       var pts = points.map(function (p, i) {
         return (x0 + (x1 - x0) * i / (points.length - 1)).toFixed(1) + "," + (y1 - (y1 - y0) * p[series[0]] / max).toFixed(1);
@@ -240,7 +248,7 @@
       row.appendChild(el("span", r.type));
       row.appendChild(el("span", fmt(r.amount)));
       var score = el("strong", Number(r.score).toFixed(2));
-      score.style.color = "#B42318";
+      score.style.color = "#F04452";
       row.appendChild(score);
       box.appendChild(row);
     });
