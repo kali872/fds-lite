@@ -8,9 +8,9 @@
 <style>
   :root{--ink:#191F28;--mute:#6B7684;--faint:#8B95A1;--line:#E5E8EB;--bg:#F2F4F6;--blue:#3182F6;--blue-bg:#E8F3FF;--red:#F04452;--red-bg:#FFEBEE;--amber:#FF9F00;--card:#fff}
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;letter-spacing:-0.01em;-webkit-font-smoothing:antialiased}
-  main{max-width:1180px;margin:0 auto;padding:32px 24px 56px;display:flex;flex-direction:column;gap:20px}
-  h1{margin:0;font-size:28px;font-weight:800;letter-spacing:-0.03em} h2{margin:0;font-size:20px;font-weight:700;letter-spacing:-0.02em}
+  body{margin:0;font-size:16px;background:var(--bg);color:var(--ink);font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;letter-spacing:-0.01em;-webkit-font-smoothing:antialiased}
+  main{max-width:1240px;margin:0 auto;padding:32px 24px 56px;display:flex;flex-direction:column;gap:20px}
+  h1{margin:0;font-size:32px;font-weight:800;letter-spacing:-0.03em} h2{margin:0;font-size:20px;font-weight:700;letter-spacing:-0.02em}
   p{margin:0}
   .muted{color:var(--mute)}
   .row{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
@@ -28,7 +28,7 @@
   .stage{flex:1;min-width:0;padding:20px 20px 18px}
   .stage .s{font-size:13px;color:var(--faint);font-weight:500}
   .stage strong{display:block;font-size:15px;margin-top:2px;color:var(--mute);font-weight:600}
-  .stage .n{font-size:30px;font-weight:800;margin-top:10px;letter-spacing:-0.03em;font-variant-numeric:tabular-nums}
+  .stage .n{font-size:36px;font-weight:800;margin-top:10px;letter-spacing:-0.03em;font-variant-numeric:tabular-nums}
   .arrow{display:none}
   .kpis{display:flex;gap:12px;margin-bottom:22px}
   .kpis .card{flex:1;background:#F9FAFB;padding:18px 20px}
@@ -53,13 +53,16 @@
   .list-row strong{color:var(--red)}
   .discord{background:#2B2D31;color:#F2F3F5;border-radius:14px;padding:16px 18px;font-size:14px;line-height:1.7;white-space:pre-line}
   .warn{background:#FFF4E5;color:#B25E00;border-radius:14px;padding:14px 18px;font-size:15px;font-weight:500}
-  .controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:16px 18px;border-radius:16px;background:#F9FAFB;margin-bottom:18px}
-  .controls label,.controls legend{font-size:15px;color:var(--mute);font-weight:500}
-  fieldset{border:0;margin:0;padding:0;display:flex;gap:16px;align-items:center}
-  fieldset label{display:flex;align-items:center;gap:8px;color:var(--ink);font-weight:600;cursor:pointer}
-  select{min-height:48px;padding:0 14px;border:0;border-radius:12px;background:#E5E8EB;font:inherit;font-size:15px;font-weight:600;color:var(--ink)}
-  input[type=radio]{width:20px;height:20px;accent-color:var(--blue)}
-  button.run{background:var(--blue);color:#fff;font-weight:700;min-width:104px;margin-left:auto}
+  .controls{display:flex;flex-direction:column;gap:18px;padding:20px 22px;border-radius:18px;background:#F9FAFB;margin-bottom:20px}
+  .field{display:flex;flex-direction:column;gap:10px}
+  .flabel{font-size:14px;color:var(--mute);font-weight:600}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  .chips button{min-height:44px;padding:0 18px;border-radius:22px;background:#fff;color:var(--mute);border:1.5px solid var(--line);font-weight:600}
+  .chips button:hover{background:#F2F4F6}
+  .chips button[aria-checked="true"]{background:var(--blue-bg);color:var(--blue);border-color:var(--blue);font-weight:700}
+  .chips[data-locked="true"] button{opacity:.5;pointer-events:none}
+  .runbar{display:flex;align-items:center;justify-content:space-between;gap:16px}
+  button.run{background:var(--blue);color:#fff;font-weight:700;min-width:140px;min-height:52px;font-size:16px;margin-left:auto}
   button.run:hover{background:#1B64DA}
   button.run.stop{background:var(--red)} button.run.stop:hover{background:#D93A47}
   .progress{font-size:15px;font-weight:600;color:var(--mute)}
@@ -97,10 +100,12 @@
       <section id="explain" class="card" aria-label="거래 한 건 따라가기">
         <div class="row" style="margin-bottom:12px"><h2>거래 1건 추적</h2><span class="muted" id="trace-id"></span></div>
         <div class="controls">
-          <fieldset><legend>거래 종류</legend>
-            <label><input type="radio" name="kind" value="suspicious" checked> 이상 거래</label>
-            <label><input type="radio" name="kind" value="normal"> 정상 거래</label>
-          </fieldset>
+          <div class="field"><span class="flabel" id="l-kind">거래 종류</span>
+            <div class="chips" role="radiogroup" aria-labelledby="l-kind" id="g-kind">
+              <button type="button" role="radio" aria-checked="true" data-value="suspicious">이상 거래</button>
+              <button type="button" role="radio" aria-checked="false" data-value="normal">정상 거래</button>
+            </div>
+          </div>
           <button type="button" id="run-explain" class="run">실행</button>
         </div>
         <p class="muted" id="trace-empty">실행 버튼을 누르면 거래 1건이 전송되고 5단계 진행 상황이 표시됩니다.</p>
@@ -108,12 +113,24 @@
       </section>
       <section id="load" class="card" aria-label="처리 현황" hidden>
         <div class="controls">
-          <label for="rate">전송 속도</label>
-          <select id="rate"><option value="100">100건/초</option><option value="1000">1,000건/초</option><option value="5000">5,000건/초</option></select>
-          <label for="count">총 건수</label>
-          <select id="count"><option value="1000">1,000건</option><option value="5000">5,000건</option><option value="10000">10,000건</option></select>
-          <button type="button" id="run-load" class="run">실행</button>
-          <span class="progress" id="load-progress" aria-live="polite">대기 중</span>
+          <div class="field"><span class="flabel" id="l-rate">전송 속도</span>
+            <div class="chips" role="radiogroup" aria-labelledby="l-rate" id="g-rate">
+              <button type="button" role="radio" aria-checked="true" data-value="100">100건/초</button>
+              <button type="button" role="radio" aria-checked="false" data-value="1000">1,000건/초</button>
+              <button type="button" role="radio" aria-checked="false" data-value="5000">5,000건/초</button>
+            </div>
+          </div>
+          <div class="field"><span class="flabel" id="l-count">총 건수</span>
+            <div class="chips" role="radiogroup" aria-labelledby="l-count" id="g-count">
+              <button type="button" role="radio" aria-checked="true" data-value="1000">1,000건</button>
+              <button type="button" role="radio" aria-checked="false" data-value="5000">5,000건</button>
+              <button type="button" role="radio" aria-checked="false" data-value="10000">10,000건</button>
+            </div>
+          </div>
+          <div class="runbar">
+            <span class="progress" id="load-progress" aria-live="polite">대기 중</span>
+            <button type="button" id="run-load" class="run">실행</button>
+          </div>
         </div>
         <div class="kpis" style="margin-bottom:16px">
           <div class="card"><div class="muted">입력 속도</div><div class="v"><span id="k-in">0</span><small class="muted"> 건/초</small></div></div>
@@ -162,6 +179,23 @@
   $("mode-explain").onclick = function () { setMode(false); };
   $("mode-load").onclick = function () { setMode(true); };
   setMode(false);
+
+  // 선택 칩(라디오 역할): 하나만 선택, 값은 data-value
+  function chips(id) {
+    var g = $(id);
+    g.addEventListener("click", function (e) {
+      var b = e.target.closest("button[role=radio]");
+      if (!b || g.dataset.locked === "true") return;
+      Array.prototype.forEach.call(g.querySelectorAll("button"), function (x) {
+        x.setAttribute("aria-checked", String(x === b));
+      });
+    });
+    return {
+      value: function () { return g.querySelector('[aria-checked="true"]').dataset.value; },
+      lock: function (on) { g.dataset.locked = String(on); }
+    };
+  }
+  var kindChips = chips("g-kind"), rateChips = chips("g-rate"), countChips = chips("g-count");
 
   function el(tag, text, cls) {
     var e = document.createElement(tag);
@@ -297,7 +331,7 @@
   $("run-explain").onclick = function () {
     var button = this;
     if (!startRun()) { showProblem("데이터 불러오는 중, 잠시 후 다시 실행"); return; }
-    var kind = document.querySelector('input[name="kind"]:checked').value;
+    var kind = kindChips.value();
     button.disabled = true;
     fetch("/api/inject", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: kind }) })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
@@ -317,7 +351,7 @@
     var b = $("run-load");
     b.textContent = loadRunning ? "중지" : "실행";
     b.classList.toggle("stop", loadRunning);
-    $("rate").disabled = $("count").disabled = loadRunning;
+    rateChips.lock(loadRunning); countChips.lock(loadRunning);
     var text = "대기 중";
     if (l.running) text = "전송 중 " + fmt(l.sent) + " / " + fmt(l.total) + "건 (" + fmt(l.rate) + "건/초)";
     else if (l.error) text = l.error;
@@ -330,7 +364,7 @@
       return;
     }
     if (!startRun()) { showProblem("데이터 불러오는 중, 잠시 후 다시 실행"); return; }
-    var body = JSON.stringify({ rate: parseInt($("rate").value, 10), count: parseInt($("count").value, 10) });
+    var body = JSON.stringify({ rate: parseInt(rateChips.value(), 10), count: parseInt(countChips.value(), 10) });
     fetch("/api/load/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: body })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || r.status); return j; }); })
       .then(renderLoad)
