@@ -5,8 +5,19 @@ Sends real PaySim rows to Kafka at several target rates and measures, for each r
                   has committed every one of them
   * peak lag    - most rows waiting in Kafka at any sample (0.5 s interval)
   * drain time  - seconds the worker kept working after the last row was sent
-  * latency     - stored time (DetectionData.processed_at) minus the send time,
-                  only for rows the model scored (TRANSFER / CASH_OUT)
+  * judge time  - time until the model's decision: DetectionData.processed_at (the worker
+                  stamps it right after the model decides, before it calls the API) minus
+                  the send time. It is NOT the time the row was saved in MySQL, and only
+                  rows the model scores (TRANSFER / CASH_OUT) have it.
+
+How the limit ("saturated throughput") is computed: a run is saturated when its peak lag is
+above --saturation-lag (default 100 rows waiting). The limit is the mean `throughput` of
+those runs; the script prints which target rates were used. If no run saturates the limit
+was not reached, so raise --rates.
+
+Comparing worker counts: a row that was already processed is answered from Redis, so the
+same rows cannot be measured twice. Use --scored-share (e.g. 0.4) so every run sends the
+same number of model-scored rows; `mix` shows the share actually sent.
 
 Run it inside the web container (it has the PaySim file and the Kafka/MySQL settings):
 
@@ -80,9 +91,36 @@ def wait_idle(timeout):
     raise SystemExit("worker lag did not reach 0 within %ds; fix that before measuring" % timeout)
 
 
-def run_once(rate, count, after, drain_timeout):
+SCORED_TYPES = {"TRANSFER", "CASH_OUT"}  # the only types the model scores
+
+
+def pick_rows(after, count, share):
+    """The next `count` rows after `after`.
+
+    With `share`, exactly round(count * share) of them are model-scored types and the rest
+    are others, so runs are comparable; rows that do not fit the mix are skipped (not sent).
+    """
+    if share is None:
+        return list(web.paysim.rows(after, count))
+    need_scored = round(count * share)
+    need_other = count - need_scored
+    picked, scored, other = [], 0, 0
+    for item in web.paysim.rows(after):
+        if item[1]["type"] in SCORED_TYPES:
+            if scored < need_scored:
+                picked.append(item)
+                scored += 1
+        elif other < need_other:
+            picked.append(item)
+            other += 1
+        if scored >= need_scored and other >= need_other:
+            return picked
+    raise SystemExit("not enough PaySim rows left after row %d for this mix" % after)
+
+
+def run_once(rate, count, after, drain_timeout, share=None):
     total0, done0 = wait_idle(timeout=180)
-    rows = list(web.paysim.rows(after, count))
+    rows = pick_rows(after, count, share)
     if len(rows) < count:
         raise SystemExit("only %d PaySim rows left after row %d" % (len(rows), after))
 
@@ -130,25 +168,34 @@ def run_once(rate, count, after, drain_timeout):
         "throughput": round(count / (finished - started), 1) if finished else None,
         "drain_s": round(max(finished - last_issue, 0), 1) if finished else None,
         "peak_lag": peak_lag,
+        "mix": round(sum(1 for _r, tx, _f in rows if tx["type"] in SCORED_TYPES) / count, 3),
     }
 
     first, last = rows[0][0], rows[-1][0]
-    stored = web._query(
+    decided = web._query(
         "SELECT CAST(SUBSTRING_INDEX(tx_id, ':', -1) AS UNSIGNED) AS r, processed_at FROM DetectionData "
         "WHERE tx_id LIKE 'paysim-v1:%%' AND CHAR_LENGTH(tx_id) <= 17 "
         "AND CAST(SUBSTRING_INDEX(tx_id, ':', -1) AS UNSIGNED) BETWEEN %s AND %s", (first, last))
-    latencies = [epoch_utc(r["processed_at"]) - sent_at[r["r"]] for r in stored if r["r"] in sent_at]
-    result["scored"] = len(latencies)
-    if latencies:
-        result["lat_p50_ms"] = round(percentile(latencies, 50) * 1000)
-        result["lat_p95_ms"] = round(percentile(latencies, 95) * 1000)
-        result["lat_max_ms"] = round(max(latencies) * 1000)
-        result["negative"] = sum(1 for v in latencies if v < 0)
+    judge_times = [epoch_utc(r["processed_at"]) - sent_at[r["r"]] for r in decided if r["r"] in sent_at]
+    result["scored"] = len(judge_times)
+    if judge_times:
+        result["judge_p50_ms"] = round(percentile(judge_times, 50) * 1000)
+        result["judge_p95_ms"] = round(percentile(judge_times, 95) * 1000)
+        result["judge_max_ms"] = round(max(judge_times) * 1000)
+        result["negative"] = sum(1 for v in judge_times if v < 0)
     return result, last
 
 
 COLUMNS = ["workers", "rate_target", "rows", "send_rate", "finished", "throughput", "drain_s",
-           "peak_lag", "scored", "lat_p50_ms", "lat_p95_ms", "lat_max_ms", "negative"]
+           "peak_lag", "mix", "scored", "judge_p50_ms", "judge_p95_ms", "judge_max_ms", "negative"]
+
+
+def saturated_limit(results, lag_threshold):
+    """Mean throughput of the runs whose peak lag exceeded the threshold, and which runs those were."""
+    hot = [r for r in results if r.get("finished") and r["peak_lag"] > lag_threshold]
+    if not hot:
+        return None
+    return round(sum(r["throughput"] for r in hot) / len(hot), 1), [r["rate_target"] for r in hot]
 
 
 def main():
@@ -158,17 +205,23 @@ def main():
     ap.add_argument("--workers", type=int, default=1, help="worker count, written to the result only")
     ap.add_argument("--drain-timeout", type=int, default=240, help="seconds to wait for the worker after sending")
     ap.add_argument("--csv", action="store_true", help="print CSV instead of a table")
+    ap.add_argument("--saturation-lag", type=int, default=100,
+                    help="a run counts as saturated when this many rows were ever waiting (default 100)")
+    ap.add_argument("--scored-share", type=float, default=None,
+                    help="share of model-scored rows (TRANSFER/CASH_OUT) in every run, e.g. 0.4")
     args = ap.parse_args()
 
     rates = [int(v) for v in args.rates.split(",") if v.strip()]
     if not rates or any(r < 1 for r in rates) or args.count < 1:
         raise SystemExit("rates and count must be positive")
+    if args.scored_share is not None and not 0 < args.scored_share <= 1:
+        raise SystemExit("--scored-share must be in (0, 1]")
 
     after = max(web._db_high_row(), web._kafka_high_row())
     out = []
     for rate in rates:
         print("run: %d rows at %d/s starting after row %d" % (args.count, rate, after), file=sys.stderr)
-        result, after = run_once(rate, args.count, after, args.drain_timeout)
+        result, after = run_once(rate, args.count, after, args.drain_timeout, args.scored_share)
         result["workers"] = args.workers
         out.append(result)
         print("  -> " + ", ".join("%s=%s" % (k, result.get(k)) for k in COLUMNS if k in result), file=sys.stderr)
@@ -181,6 +234,13 @@ def main():
         print("  ".join("%12s" % c for c in COLUMNS))
         for row in out:
             print("  ".join("%12s" % row.get(c, "") for c in COLUMNS))
+
+    limit = saturated_limit(out, args.saturation_lag)
+    if limit:
+        print("limit: %s rows/s = mean throughput of the runs with peak_lag > %d (target rates %s)"
+              % (limit[0], args.saturation_lag, ", ".join(str(r) for r in limit[1])), file=sys.stderr)
+    else:
+        print("limit: not reached (no run had peak_lag > %d); raise --rates" % args.saturation_lag, file=sys.stderr)
 
 
 if __name__ == "__main__":
