@@ -1,35 +1,9 @@
 """Checks for the web screen's pure logic (no Kafka, MySQL or Redis needed)."""
 
-import re
 import unittest
 
 from services.state.destination_history import validate_transaction
 from services.web import logic
-
-
-class InjectionTests(unittest.TestCase):
-    def test_injected_transactions_pass_worker_validation(self):
-        for kind in ("suspicious", "normal"):
-            tx, key = logic.build_injection(kind, step=500, now_ms=1000)
-            validate_transaction(tx)
-            self.assertEqual(key, tx["nameDest"])
-            self.assertTrue(re.fullmatch(r"paysim-v1:[1-9][0-9]*", tx["tx_id"]))
-            self.assertGreaterEqual(tx["step"], 379)
-
-    def test_tx_id_is_far_above_paysim_rows_and_unique_per_call(self):
-        a, _ = logic.build_injection("suspicious", 400, now_ms=1)
-        b, _ = logic.build_injection("suspicious", 400, now_ms=2)
-        self.assertNotEqual(a["tx_id"], b["tx_id"])
-        self.assertGreater(int(a["tx_id"].split(":")[1]), 7_000_000)
-        self.assertNotEqual(a["nameDest"], b["nameDest"])
-
-    def test_step_never_falls_into_the_initialised_history(self):
-        tx, _ = logic.build_injection("normal", 0, now_ms=5)
-        self.assertEqual(tx["step"], 379)
-
-    def test_unknown_scenario_is_rejected(self):
-        with self.assertRaises(ValueError):
-            logic.build_injection("other", 400)
 
 
 class RateTests(unittest.TestCase):
@@ -82,39 +56,18 @@ class TraceTests(unittest.TestCase):
         self.assertIsNone(stages[2]["score"])
 
 
-
-class LoadTests(unittest.TestCase):
-    def make(self):
-        import random
-        return logic.LoadGenerator(step=400, run_ms=1_800_000_000_000, rng=random.Random(7))
-
-    def test_generated_transactions_are_valid_unique_and_ordered(self):
-        gen = self.make()
-        ids = []
-        for _ in range(500):
-            tx, key = gen.next()
-            validate_transaction(tx)
-            self.assertEqual(key, tx["nameDest"])
-            ids.append(int(tx["tx_id"].split(":")[1]))
-        self.assertEqual(ids, sorted(set(ids)))
-
-    def test_load_ids_do_not_overlap_single_injection_ids(self):
-        tx, _ = self.make().next()
-        single, _ = logic.build_injection("normal", 400, now_ms=1_800_000_000_000)
-        self.assertNotEqual(tx["tx_id"], single["tx_id"])
-        self.assertGreater(int(tx["tx_id"].split(":")[1]), int(single["tx_id"].split(":")[1]))
-
-    def test_destinations_are_reused_but_bounded(self):
-        gen = self.make()
-        dests = {gen.next()[0]["nameDest"] for _ in range(1000)}
-        self.assertLess(len(dests), 700)
-        self.assertGreater(len(dests), 1)
-
+class LoadLimitTests(unittest.TestCase):
     def test_clamp_load_limits(self):
         self.assertEqual(logic.clamp_load(100, 1000), (100, 1000))
         for rate, count in ((0, 10), (5001, 10), (10, 0), (10, 20001), ("5", 10)):
             with self.assertRaises(ValueError):
                 logic.clamp_load(rate, count)
+
+    def test_real_row_number_ignores_non_paysim_ids(self):
+        self.assertEqual(logic.real_row_number("paysim-v1:5562494"), 5562494)
+        self.assertIsNone(logic.real_row_number("other:1"))
+        self.assertIsNone(logic.real_row_number("paysim-v1:abc"))
+        self.assertIsNone(logic.real_row_number("paysim-v1:9000001800000000"))  # old demo-only ids
 
 
 if __name__ == "__main__":

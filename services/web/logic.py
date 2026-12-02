@@ -1,37 +1,6 @@
 """Pure helpers for the FDS-Lite web screen (no third-party imports, easy to test)."""
 
 import hashlib
-import time
-
-# Injected transactions use a reserved tx_id range far above PaySim's ~6.4M rows,
-# so they can never collide with a later replay of the real data.
-INJECT_BASE = 9_000_000_000_000
-FIRST_TEST_STEP = 379
-
-SCENARIOS = {
-    # kind: (type, amount, oldbalanceOrg)
-    "suspicious": ("TRANSFER", 2_500_000.0, 2_500_000.0),
-    "normal": ("TRANSFER", 1_500.0, 400_000.0),
-}
-
-
-def build_injection(kind, step, now_ms=None):
-    """Return (tx dict, kafka key). Each call targets a brand-new destination account."""
-    if kind not in SCENARIOS:
-        raise ValueError("unknown scenario")
-    tx_type, amount, balance = SCENARIOS[kind]
-    row = INJECT_BASE + int(time.time() * 1000 if now_ms is None else now_ms)
-    tx = {
-        "schema_version": "1.0",
-        "tx_id": "paysim-v1:%d" % row,
-        "step": max(int(step), FIRST_TEST_STEP),
-        "nameOrig": "CWEB%d" % row,
-        "nameDest": "MWEB%d" % row,
-        "type": tx_type,
-        "amount": amount,
-        "oldbalanceOrg": balance,
-    }
-    return tx, tx["nameDest"]
 
 
 def done_key(run_id, tx_id):
@@ -105,61 +74,8 @@ def trace_stages(tx, cached, stored_detection, stored_tx):
     return stages
 
 
-# ---- load mode: synthetic traffic -------------------------------------------------
-# Demo traffic for throughput tests. It is NOT PaySim data: ids live in their own
-# range (INJECT_BASE + ms*1000 + n) so they never collide with PaySim rows or with
-# the single injected transactions above.
-
-LOAD_TYPES = (("PAYMENT", 0.35), ("CASH_OUT", 0.30), ("TRANSFER", 0.25), ("CASH_IN", 0.08), ("DEBIT", 0.02))
 MAX_LOAD_COUNT = 20_000
 MAX_LOAD_RATE = 5_000
-
-
-class LoadGenerator:
-    def __init__(self, step, run_ms, rng):
-        self.step = max(int(step), FIRST_TEST_STEP)
-        self.run_ms = int(run_ms)
-        self.rng = rng
-        self.n = 0
-        self.dests = []
-
-    def _type(self):
-        pick, total = self.rng.random(), 0.0
-        for name, weight in LOAD_TYPES:
-            total += weight
-            if pick <= total:
-                return name
-        return LOAD_TYPES[0][0]
-
-    def _dest(self):
-        if self.dests and self.rng.random() < 0.7:
-            return self.rng.choice(self.dests)
-        name = "MLOAD%d-%d" % (self.run_ms, len(self.dests))
-        if len(self.dests) < 300:
-            self.dests.append(name)
-        return name
-
-    def next(self):
-        """Return (tx, kafka key). Row numbers only increase, so per-destination order holds."""
-        self.n += 1
-        tx_type = self._type()
-        median = 3_000.0 if tx_type in ("PAYMENT", "DEBIT") else 80_000.0
-        amount = round(median * self.rng.lognormvariate(0, 1.0), 2)
-        # Most senders hold well above the amount; a few empty their account.
-        balance = amount if self.rng.random() < 0.03 else round(amount * self.rng.uniform(1.2, 20), 2)
-        row = INJECT_BASE + self.run_ms * 1000 + self.n
-        dest = self._dest()
-        tx = {
-            "schema_version": "1.0",
-            "tx_id": "paysim-v1:%d" % row,
-            "step": self.step,
-            "nameOrig": "CLOAD%d-%d" % (self.run_ms, self.n),
-            "nameDest": dest,
-            "type": tx_type,
-            "amount": max(amount, 0.01),
-            "oldbalanceOrg": max(balance, 0.01),
-        }
-        return tx, dest
 
 
 def clamp_load(rate, count):
@@ -169,3 +85,15 @@ def clamp_load(rate, count):
     if not isinstance(count, int) or not 1 <= count <= MAX_LOAD_COUNT:
         raise ValueError("총 건수는 1~%d건이어야 합니다." % MAX_LOAD_COUNT)
     return rate, count
+
+
+MAX_PAYSIM_ROW = 10_000_000  # PaySim has ~6.36M rows; bigger numbers are demo-only ids from older runs
+
+
+def real_row_number(tx_id):
+    """Row number of a real PaySim tx_id, or None for anything else."""
+    prefix = "paysim-v1:"
+    if not tx_id.startswith(prefix) or not tx_id[len(prefix):].isdigit():
+        return None
+    row = int(tx_id[len(prefix):])
+    return row if row <= MAX_PAYSIM_ROW else None

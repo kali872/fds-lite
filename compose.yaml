@@ -200,6 +200,8 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Copy .env.example to .env and set REDIS_PASSWORD}
     ports:
       - "127.0.0.1:${WEB_HOST_PORT:-18090}:8090"
+    volumes:
+      - ./data:/app/data:ro
     depends_on:
       kafka-init:
         condition: service_completed_successfully
