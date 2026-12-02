@@ -49,6 +49,7 @@ _samples = deque(maxlen=120)  # (ts, kafka_in, kafka_done)
 _state = {"stats": None, "error": None, "high": None}
 _sent = {}      # tx_id -> {"tx":..., "answer": bool}, so a trace works before the DB has the row
 _hw = [0]       # highest real PaySim row this process has sent
+_retry = [None]  # after_row to resume from when a run lost rows (failed rows are sent again)
 _producer = None
 _producer_lock = threading.Lock()
 _redis = None
@@ -129,6 +130,8 @@ def _refresh_high():
 
 def _after_row():
     """Rows up to this number were already sent; the next data starts right after it."""
+    if _retry[0] is not None:
+        return _retry[0]
     with _lock:
         high = _state["high"]
     if high is None:
@@ -337,12 +340,18 @@ def _acked(row, fraud):
         _hw[0] = max(_hw[0], row)
 
 
-def _failed(exc):
-    """Broker did not confirm: count it as failed and stop the run."""
+def _failed(row, exc):
+    """Broker did not confirm: count it, stop the run, and resume from the earliest failed row.
+
+    Rows already confirmed after it are safe to send again (the worker returns the saved
+    result for a tx_id it has done); a row that was never confirmed must not be skipped.
+    """
     LOG.warning("kafka send failed: %s", type(exc).__name__)
     with _ack_lock:
         _load["failed"] += 1
-        _load["error"] = "Kafka 전송 실패: " + type(exc).__name__
+        _retry[0] = row - 1 if _retry[0] is None else min(_retry[0], row - 1)
+        _load["error"] = ("Kafka 전송 실패(%s) %d건. 다음 실행은 실패한 거래부터 다시 보냅니다."
+                          % (type(exc).__name__, _load["failed"]))
     _load_stop.set()
 
 
@@ -360,14 +369,17 @@ def _run_load(rate, count, after):
                 time.sleep(wait)
             future = producer.send(TOPIC, key=tx["nameDest"], value=tx)
             future.add_callback(lambda _meta, r=row, f=fraud: _acked(r, f))
-            future.add_errback(_failed)
+            future.add_errback(lambda exc, r=row: _failed(r, exc))
             issued += 1
         producer.flush(timeout=15)  # waits until every callback has run
     except PaySimError as exc:
         _load["error"] = str(exc)
     except Exception as exc:  # noqa: BLE001
         LOG.warning("load failed: %s", type(exc).__name__)
-        _load["error"] = "Kafka 전송 실패: " + type(exc).__name__
+        with _ack_lock:  # unconfirmed rows may exist: resend this whole window next time (idempotent)
+            if _retry[0] is None:
+                _retry[0] = after
+        _load["error"] = "Kafka 전송 실패: " + type(exc).__name__ + ". 다음 실행은 같은 구간부터 다시 보냅니다."
     finally:
         _load["running"] = False
 
@@ -387,12 +399,16 @@ def load_start(body: LoadRequest):
         if _load["running"]:
             raise HTTPException(status_code=409, detail="이미 전송 중입니다.")
         try:
-            after = _window_after(_after_row(), count)
+            if _retry[0] is not None:
+                after = _retry[0]  # resume exactly where unconfirmed rows start; no window skipping
+            else:
+                after = _window_after(_after_row(), count)
             if paysim.preview(after, 1)["total"] == 0:
                 raise HTTPException(status_code=404, detail="더 보낼 PaySim 거래가 없습니다.")
         except PaySimError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from None
         _load_stop.clear()
+        _retry[0] = None  # consumed; a new failure sets it again
         _load.update(running=True, sent=0, total=count, rate=rate, error=None, started_at=time.time(),
                      first_row=None, last_row=None, fraud=0, failed=0)
     threading.Thread(target=_run_load, args=(rate, count, after), daemon=True).start()
