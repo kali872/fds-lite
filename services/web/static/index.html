@@ -148,6 +148,7 @@
             <button type="button" id="run-load" class="run">실행</button>
           </div>
         </div>
+        <p class="muted" id="data-note" style="margin:0 0 10px" hidden></p>
         <p class="muted" id="data-error" hidden></p>
         <div class="facts" id="data-facts">
           <div class="fact"><div class="k">전송할 거래</div><div class="v" id="f-total">-</div></div>
@@ -262,6 +263,11 @@
       err.hidden = d.ok;
       $("data-facts").hidden = $("data-table").hidden = !d.ok;
       if (!d.ok) { err.textContent = d.error; return; }
+      var note = $("data-note");
+      note.hidden = !d.total;
+      note.textContent = d.window_found
+        ? (d.skipped > 0 ? "정답 사기가 포함된 구간을 골랐습니다. (앞의 " + fmt(d.skipped) + "건은 건너뜀)" : "정답 사기가 포함된 구간입니다.")
+        : "정답 사기가 포함된 구간이 남아 있지 않아 이어서 전송합니다.";
       $("data-range").textContent = d.total ? "원본 " + fmt(d.first_row) + " ~ " + fmt(d.last_row) + "번 행 · step " + d.step_from + "~" + d.step_to : "";
       $("f-total").textContent = fmt(d.total) + "건";
       $("f-targets").textContent = fmt(d.targets) + "건";

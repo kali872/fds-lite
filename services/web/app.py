@@ -248,11 +248,24 @@ def dataset(count: int = 1000):
     count = max(1, min(count, logic.MAX_LOAD_COUNT))
     try:
         after = _after_row()
-        data = paysim.preview(after, count)
+        start_after = _window_after(after, count)
+        data = paysim.preview(start_after, count)
     except PaySimError as exc:
         return _data_error(exc)
-    data.update(ok=True, after_row=after)
+    data.update(ok=True, after_row=after, skipped=start_after - after,
+                window_found=paysim.fraud_window_after(after, count, _min_fraud(count)) is not None)
     return data
+
+
+def _min_fraud(count):
+    """A load run starts where the next `count` rows hold at least this many fraud rows (>= 0.2%)."""
+    return max(5, count // 500)
+
+
+def _window_after(after, count):
+    """Where a load run of `count` rows resumes: a fraud-bearing window, else right after `after`."""
+    found = paysim.fraud_window_after(after, count, _min_fraud(count))
+    return after if found is None else found
 
 
 def _pick(kind):
@@ -354,7 +367,7 @@ def load_start(body: LoadRequest):
         if _load["running"]:
             raise HTTPException(status_code=409, detail="이미 전송 중입니다.")
         try:
-            after = _after_row()
+            after = _window_after(_after_row(), count)
             if paysim.preview(after, 1)["total"] == 0:
                 raise HTTPException(status_code=404, detail="더 보낼 PaySim 거래가 없습니다.")
         except PaySimError as exc:

@@ -63,6 +63,20 @@ class PaySimTests(unittest.TestCase):
         self.assertEqual([f["row"] for f in data["frauds"]], [4, 7])
         self.assertFalse(data["head"][0]["scored"])
 
+    def test_fraud_window_skips_ahead_to_rows_with_fraud(self):
+        # frauds are rows 4 and 7: asking for 2 frauds within 3 rows must start right before row 4
+        self.assertEqual(self.ps.fraud_window_after(0, 4, min_fraud=2), 3)
+        # the window really holds both frauds
+        data = self.ps.preview(3, 4)
+        self.assertEqual(data["fraud"], 2)
+
+    def test_fraud_window_none_when_not_enough_fraud(self):
+        self.assertIsNone(self.ps.fraud_window_after(0, 3, min_fraud=2))   # rows 4 and 7 are 3 apart
+        self.assertIsNone(self.ps.fraud_window_after(4, 10, min_fraud=2))  # only one fraud left
+
+    def test_fraud_window_respects_resume_point(self):
+        self.assertIsNone(self.ps.fraud_window_after(5, 10, min_fraud=2))
+
     def test_missing_file_is_reported_not_crashing(self):
         missing = PaySim(str(Path(self._dir.name) / "nope.csv"))
         self.assertFalse(missing.available())

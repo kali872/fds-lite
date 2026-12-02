@@ -7,6 +7,7 @@ the replayer sends. Only the standard library is used.
 """
 
 import threading
+from collections import deque
 
 TEST_START_STEP = 379
 MODEL_TYPES = ("TRANSFER", "CASH_OUT")  # the only types the worker scores
@@ -42,6 +43,7 @@ class PaySim:
         self._test_offset = None   # byte offset of the first test-section line
         self._test_first = None    # its row number
         self._cursor = {}          # after_row -> (offset, next_row)
+        self._windows = {}         # (after_row, count, min_fraud) -> window_after or None
 
     def available(self):
         try:
@@ -110,6 +112,33 @@ class PaySim:
                     n += 1
         except OSError:
             raise PaySimError("PaySim 파일을 열 수 없습니다: data/raw/paysim.csv") from None
+
+    def fraud_window_after(self, after_row, count, min_fraud=5, scan_limit=1_000_000):
+        """Row number to resume after so the next `count` rows contain >= min_fraud fraud rows.
+
+        Scans forward from `after_row` and returns the earliest such window (starting a few
+        rows before its first fraud). Returns None when no such window exists in the scan.
+        """
+        key = (after_row, count, min_fraud)
+        if key in self._windows:
+            return self._windows[key]
+        lead = min(30, count // 10)
+        recent = deque(maxlen=min_fraud)
+        first = None
+        found = None
+        for scanned, (row, tx, is_fraud) in enumerate(self.rows(after_row)):
+            if scanned >= scan_limit:
+                break
+            first = first if first is not None else row
+            if is_fraud:
+                recent.append(row)
+                if len(recent) == min_fraud and recent[-1] - recent[0] < count - lead:
+                    found = max(first, recent[0] - lead) - 1
+                    break
+        if len(self._windows) > 16:
+            self._windows.clear()
+        self._windows[key] = found
+        return found
 
     def next_model_row(self, after_row, fraud, scan_limit=2_000_000):
         """First TRANSFER/CASH_OUT row after `after_row` with the requested answer."""
