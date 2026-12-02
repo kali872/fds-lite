@@ -319,30 +319,50 @@ def inject(body: Inject):
 # ---------------------------------------------------------------- load run (real PaySim rows)
 
 _load = {"running": False, "sent": 0, "total": 0, "rate": 0, "error": None, "started_at": None,
-         "first_row": None, "last_row": None, "fraud": 0}
+         "first_row": None, "last_row": None, "fraud": 0, "failed": 0}
 _load_stop = threading.Event()
 _load_guard = threading.Lock()
+
+
+_ack_lock = threading.Lock()
+
+
+def _acked(row, fraud):
+    """Broker confirmed this row: only now does it count as sent."""
+    with _ack_lock:
+        _load["sent"] += 1
+        _load["fraud"] += 1 if fraud else 0
+        _load["first_row"] = row if _load["first_row"] is None else min(_load["first_row"], row)
+        _load["last_row"] = row if _load["last_row"] is None else max(_load["last_row"], row)
+        _hw[0] = max(_hw[0], row)
+
+
+def _failed(exc):
+    """Broker did not confirm: count it as failed and stop the run."""
+    LOG.warning("kafka send failed: %s", type(exc).__name__)
+    with _ack_lock:
+        _load["failed"] += 1
+        _load["error"] = "Kafka 전송 실패: " + type(exc).__name__
+    _load_stop.set()
 
 
 def _run_load(rate, count, after):
     try:
         producer = _get_producer()
         started = time.monotonic()
+        issued = 0
         for row, tx, fraud in paysim.rows(after, count):
             if _load_stop.is_set():
                 break
-            # Pace: row number n (1-based) is due at (n-1)/rate seconds.
-            due = (_load["sent"]) / rate
-            wait = due - (time.monotonic() - started)
+            # Pace by rows handed to Kafka; `sent` only counts broker-confirmed rows.
+            wait = issued / rate - (time.monotonic() - started)
             if wait > 0:
                 time.sleep(wait)
-            producer.send(TOPIC, key=tx["nameDest"], value=tx)
-            _load["sent"] += 1
-            _load["fraud"] += 1 if fraud else 0
-            _load["first_row"] = _load["first_row"] or row
-            _load["last_row"] = row
-            _hw[0] = max(_hw[0], row)
-        producer.flush(timeout=15)
+            future = producer.send(TOPIC, key=tx["nameDest"], value=tx)
+            future.add_callback(lambda _meta, r=row, f=fraud: _acked(r, f))
+            future.add_errback(_failed)
+            issued += 1
+        producer.flush(timeout=15)  # waits until every callback has run
     except PaySimError as exc:
         _load["error"] = str(exc)
     except Exception as exc:  # noqa: BLE001
@@ -374,7 +394,7 @@ def load_start(body: LoadRequest):
             raise HTTPException(status_code=503, detail=str(exc)) from None
         _load_stop.clear()
         _load.update(running=True, sent=0, total=count, rate=rate, error=None, started_at=time.time(),
-                     first_row=None, last_row=None, fraud=0)
+                     first_row=None, last_row=None, fraud=0, failed=0)
     threading.Thread(target=_run_load, args=(rate, count, after), daemon=True).start()
     return dict(_load)
 
