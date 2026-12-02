@@ -180,6 +180,43 @@ services:
         condition: service_completed_successfully
     networks: [fds]
 
+  web:
+    build:
+      context: .
+      dockerfile: infra/web/Dockerfile
+    image: fds-lite-web:local
+    restart: unless-stopped
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-fds.transactions}
+      KAFKA_GROUP_ID: ${KAFKA_GROUP_ID:-fds-detector-test379-v1}
+      FDS_RUN_ID: ${FDS_RUN_ID:-test379-v1}
+      MYSQL_HOST: mysql
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-fds_lite}
+      MYSQL_USER: ${MYSQL_USER:-fds}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Copy .env.example to .env and set MYSQL_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Copy .env.example to .env and set REDIS_PASSWORD}
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-18090}:8090"
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    networks: [fds]
+
   grafana:
     image: grafana/grafana:12.3.0
     restart: unless-stopped

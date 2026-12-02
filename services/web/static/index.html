@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FDS-Lite 이상거래 탐지</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+  :root{--ink:#191F28;--mute:#6B7684;--faint:#8B95A1;--line:#E5E8EB;--bg:#F2F4F6;--blue:#3182F6;--blue-bg:#E8F3FF;--red:#F04452;--red-bg:#FFEBEE;--amber:#FF9F00;--card:#fff}
+  *{box-sizing:border-box}
+  body{margin:0;font-size:16px;background:var(--bg);color:var(--ink);font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif;letter-spacing:-0.01em;-webkit-font-smoothing:antialiased}
+  main{max-width:1240px;margin:0 auto;padding:32px 24px 56px;display:flex;flex-direction:column;gap:20px}
+  h1{margin:0;font-size:32px;font-weight:800;letter-spacing:-0.03em} h2{margin:0;font-size:20px;font-weight:700;letter-spacing:-0.02em}
+  p{margin:0}
+  .muted{color:var(--mute)}
+  .row{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .card{background:var(--card);border:0;border-radius:20px;padding:24px 26px}
+  .num{font-variant-numeric:tabular-nums}
+  button{min-height:48px;padding:0 20px;border-radius:14px;border:0;background:#E5E8EB;color:#333D4B;font:600 15px inherit;font-family:inherit;cursor:pointer;transition:background .15s}
+  button:hover{background:#D1D6DB}
+  button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #90C2FF;outline-offset:2px}
+  button:disabled{opacity:.45;cursor:default}
+  .tabs{display:flex;gap:24px;border-bottom:1px solid var(--line)}
+  .tabs button{background:none;border-radius:0;min-height:48px;padding:0 2px;font-size:17px;font-weight:600;color:var(--faint);border-bottom:3px solid transparent;margin-bottom:-1px}
+  .tabs button:hover{background:none;color:var(--mute)}
+  .tabs button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--ink);font-weight:700}
+  .strip{display:flex;gap:10px;align-items:stretch}
+  .stage{flex:1;min-width:0;padding:20px 20px 18px}
+  .stage .s{font-size:13px;color:var(--faint);font-weight:500}
+  .stage strong{display:block;font-size:15px;margin-top:2px;color:var(--mute);font-weight:600}
+  .stage .n{font-size:36px;font-weight:800;margin-top:10px;letter-spacing:-0.03em;font-variant-numeric:tabular-nums}
+  .arrow{display:none}
+  .kpis{display:flex;gap:12px;margin-bottom:22px}
+  .kpis .card{flex:1;background:#F9FAFB;padding:18px 20px}
+  .kpis .v{font-size:30px;font-weight:800;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;margin-top:4px}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:6px;margin-right:8px;vertical-align:-1px}
+  .kpis small{font-size:14px;font-weight:500}
+  .cols{display:flex;gap:20px;align-items:flex-start}
+  .cols>.main{flex:1;min-width:0;display:flex;flex-direction:column;gap:16px}
+  .cols>.side{width:380px;flex:none;display:flex;flex-direction:column;gap:16px}
+  .step{display:flex;gap:16px;align-items:flex-start;padding:14px 0;position:relative}
+  .step+.step{border-top:1px solid #F2F4F6}
+  .dot{flex:none;width:32px;height:32px;border-radius:16px;background:#E5E8EB;color:#8B95A1;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px}
+  .step.done .dot{background:var(--blue);color:#fff} .step.bad .dot{background:var(--red);color:#fff}
+  .step .body{flex:1;min-height:32px}
+  .step .body strong{font-size:17px;font-weight:700;display:block}
+  .step .body .muted{font-size:15px;margin-top:2px}
+  .step.pending .body strong{color:var(--faint);font-weight:600}
+  .step.pending .body .muted{color:#B0B8C1}
+  .bar{height:10px;border-radius:5px;background:#F2F4F6;position:relative;margin:12px 0 8px}
+  .bar i{position:absolute;left:0;top:0;height:10px;border-radius:5px;background:var(--red)}
+  .bar b{position:absolute;top:-4px;width:3px;height:18px;border-radius:2px;background:var(--ink)}
+  .list-row{display:grid;grid-template-columns:72px 76px 1fr 52px;gap:8px;padding:14px 0;border-top:1px solid #F2F4F6;font-size:15px;font-variant-numeric:tabular-nums}
+  .list-row strong{color:var(--red)}
+  .discord{background:#2B2D31;color:#F2F3F5;border-radius:14px;padding:16px 18px;font-size:14px;line-height:1.7;white-space:pre-line}
+  .warn{background:#FFF4E5;color:#B25E00;border-radius:14px;padding:14px 18px;font-size:15px;font-weight:500}
+  .controls{display:flex;flex-direction:column;gap:18px;padding:20px 22px;border-radius:18px;background:#F9FAFB;margin-bottom:20px}
+  .field{display:flex;flex-direction:column;gap:10px}
+  .flabel{font-size:14px;color:var(--mute);font-weight:600}
+  .chips{display:flex;gap:8px;flex-wrap:wrap}
+  .chips button{min-height:44px;padding:0 18px;border-radius:22px;background:#fff;color:var(--mute);border:1.5px solid var(--line);font-weight:600}
+  .chips button:hover{background:#F2F4F6}
+  .chips button[aria-checked="true"]{background:var(--blue-bg);color:var(--blue);border-color:var(--blue);font-weight:700}
+  .chips[data-locked="true"] button{opacity:.5;pointer-events:none}
+  .runbar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .runbar button.run{margin-left:0}
+  .runbar .progress{margin-right:auto}
+  button.run{background:var(--blue);color:#fff;font-weight:700;min-width:140px;min-height:52px;font-size:16px;margin-left:auto}
+  button.run:hover{background:#1B64DA}
+  button.run.stop{background:var(--red)} button.run.stop:hover{background:#D93A47}
+  .progress{font-size:15px;font-weight:600;color:var(--mute)}
+  .tbl{display:flex;flex-direction:column;font-variant-numeric:tabular-nums;font-size:15px}
+  .tbl .tr{display:grid;grid-template-columns:100px 90px 1fr 110px;gap:10px;padding:11px 4px;border-top:1px solid #F2F4F6;align-items:center}
+  .tbl .th{border-top:0;font-size:13px;color:var(--faint);font-weight:600;padding-bottom:6px}
+  .badge{display:inline-block;white-space:nowrap;padding:3px 10px;border-radius:12px;font-size:13px;font-weight:700;text-align:center}
+  .badge.fraud{background:var(--red-bg);color:var(--red)} .badge.ok{background:var(--blue-bg);color:var(--blue)} .badge.na{background:#F2F4F6;color:var(--faint)}
+  .facts{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 14px}
+  .facts .fact{flex:1 1 130px;background:#F9FAFB;border-radius:14px;padding:12px 14px}
+  .facts .fact .k{font-size:13px;color:var(--faint);font-weight:600}
+  .facts .fact .v{font-size:22px;font-weight:800;letter-spacing:-0.02em;margin-top:2px}
+  .verdict{margin-top:12px;padding:12px 16px;border-radius:14px;font-weight:700;font-size:16px}
+  .verdict.good{background:var(--blue-bg);color:var(--blue)} .verdict.badv{background:var(--red-bg);color:var(--red)}
+  [hidden]{display:none!important}
+  @media (max-width:980px){.cols{flex-direction:column}.cols>.side{width:100%}.strip{flex-wrap:wrap}.stage{flex:1 1 150px}.kpis{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>FDS-Lite 이상거래 탐지</h1>
+    <p class="muted" id="subtitle" style="margin-top:6px;font-size:16px"></p>
+  </header>
+  <div class="tabs" role="group" aria-label="화면 모드">
+    <button type="button" id="mode-explain" aria-pressed="true">설명 모드</button>
+    <button type="button" id="mode-load" aria-pressed="false">부하 모드</button>
+  </div>
+
+  <div id="problem" class="warn" hidden></div>
+
+  <div class="strip" aria-label="처리 단계">
+    <div class="card stage"><div class="s">1 · 거래 입력</div><strong>Kafka</strong><div class="n" id="s-kafka">-</div><div class="s" id="s-kafka-sub"></div></div>
+    <div class="arrow" aria-hidden="true">›</div>
+    <div class="card stage"><div class="s">2 · 이력 조회</div><strong>Redis</strong><div class="n" id="s-redis">-</div><div class="s">이력 반영</div></div>
+    <div class="arrow" aria-hidden="true">›</div>
+    <div class="card stage"><div class="s">3 · 위험 점수</div><strong>LightGBM 모델</strong><div class="n" id="s-model">-</div><div class="s">이체·인출만 판정</div></div>
+    <div class="arrow" aria-hidden="true">›</div>
+    <div class="card stage"><div class="s">4 · 저장</div><strong>API · MySQL</strong><div class="n" id="s-db">-</div><div class="s">중복 제외</div></div>
+    <div class="arrow" aria-hidden="true">›</div>
+    <div class="card stage"><div class="s">5 · 알림</div><strong>Discord</strong><div class="n" id="s-alert" style="color:var(--red)">-</div><div class="s">알림 요청</div></div>
+  </div>
+
+  <div class="cols">
+    <div class="main">
+      <section id="explain" class="card" aria-label="거래 한 건 따라가기">
+        <div class="row" style="margin-bottom:12px"><h2>거래 1건 추적</h2><span class="muted" id="trace-id"></span></div>
+        <div class="controls">
+          <div class="field"><span class="flabel" id="l-kind">거래 종류</span>
+            <div class="chips" role="radiogroup" aria-labelledby="l-kind" id="g-kind">
+              <button type="button" role="radio" aria-checked="true" data-value="suspicious">이상 거래</button>
+              <button type="button" role="radio" aria-checked="false" data-value="normal">정상 거래</button>
+            </div>
+          </div>
+          <button type="button" id="run-explain" class="run">실행</button>
+        </div>
+        <div id="next-box" class="card" style="background:#F9FAFB;padding:16px 18px;margin-bottom:14px">
+          <div class="row"><strong>전송할 PaySim 거래 · 정답 데이터</strong><span id="next-answer"></span></div>
+          <p class="muted" id="next-text" style="margin-top:6px">불러오는 중</p>
+        </div>
+        <p class="muted" id="trace-empty">실행 버튼을 누르면 거래 1건이 전송되고 5단계 진행 상황이 표시됩니다.</p>
+        <div id="trace"></div>
+      </section>
+      <section id="load" class="card" aria-label="처리 현황" hidden>
+        <div class="kpis" style="margin-bottom:16px">
+          <div class="card"><div class="muted"><i class="sw" style="background:#B0B8C1"></i>입력 속도</div><div class="v"><span id="k-in">0</span><small class="muted"> 건/초</small></div></div>
+          <div class="card"><div class="muted"><i class="sw" style="background:#3182F6"></i>처리 속도</div><div class="v"><span id="k-done">0</span><small class="muted"> 건/초</small></div></div>
+          <div class="card"><div class="muted">대기</div><div class="v"><span id="k-lag">0</span><small class="muted"> 건</small></div></div>
+          <div class="card"><div class="muted">이상 거래 비율</div><div class="v"><span id="k-ratio">0</span><small class="muted"> %</small></div></div>
+        </div>
+        <h2 style="margin-bottom:8px">초당 거래 건수</h2>
+        <svg id="chart" viewBox="0 0 760 260" role="img" aria-label="최근 1분 동안 들어온 거래와 처리한 거래의 초당 건수" style="width:100%;height:260px"></svg>
+        <div id="result" hidden>
+          <h2 style="margin:22px 0 10px">탐지 결과</h2>
+          <div class="facts">
+            <div class="fact"><div class="k">사기를 잡음</div><div class="v" id="r-tp" style="color:var(--blue)">0</div></div>
+            <div class="fact"><div class="k">사기를 놓침</div><div class="v" id="r-fn" style="color:var(--red)">0</div></div>
+            <div class="fact"><div class="k">정상을 사기로 오탐</div><div class="v" id="r-fp">0</div></div>
+            <div class="fact"><div class="k">정상을 정상으로</div><div class="v" id="r-tn">0</div></div>
+          </div>
+        </div>
+      </section>
+      <section id="data" class="card" aria-label="전송 예정 데이터" hidden>
+        <div class="row" style="margin-bottom:6px"><h2 id="data-title">전송 예정 데이터</h2><span class="muted" id="data-range"></span></div>
+        <div class="controls">
+          <div class="field"><span class="flabel" id="l-rate">전송 속도</span>
+            <div class="chips" role="radiogroup" aria-labelledby="l-rate" id="g-rate">
+              <button type="button" role="radio" aria-checked="true" data-value="100">100건/초</button>
+              <button type="button" role="radio" aria-checked="false" data-value="1000">1,000건/초</button>
+              <button type="button" role="radio" aria-checked="false" data-value="5000">5,000건/초</button>
+            </div>
+          </div>
+          <div class="field"><span class="flabel" id="l-count">총 건수</span>
+            <div class="chips" role="radiogroup" aria-labelledby="l-count" id="g-count">
+              <button type="button" role="radio" aria-checked="true" data-value="1000">1,000건</button>
+              <button type="button" role="radio" aria-checked="false" data-value="5000">5,000건</button>
+              <button type="button" role="radio" aria-checked="false" data-value="10000">10,000건</button>
+            </div>
+          </div>
+          <div class="runbar">
+            <span class="progress" id="load-progress" aria-live="polite">대기 중</span>
+            <button type="button" id="next-window" hidden>다음 전송 데이터 보기</button>
+            <button type="button" id="run-load" class="run">실행</button>
+          </div>
+        </div>
+        <p class="muted" id="data-error" hidden></p>
+        <div class="facts" id="data-facts">
+          <div class="fact"><div class="k">전송할 거래</div><div class="v" id="f-total">-</div></div>
+          <div class="fact"><div class="k">모델 판정 대상</div><div class="v" id="f-targets">-</div></div>
+          <div class="fact"><div class="k">사기</div><div class="v" id="f-fraud" style="color:var(--red)">-</div></div>
+        </div>
+        <div class="tbl" id="data-table" aria-label="전송 예정 거래 예시">
+          <div class="tr th"><span>거래 번호</span><span>유형</span><span>금액</span><span>정답</span></div>
+          <div id="data-rows"></div>
+        </div>
+      </section>
+    </div>
+    <div class="side">
+      <section class="card" aria-label="이상 거래 목록">
+        <h2 style="margin-bottom:8px">이상 거래</h2>
+        <div id="bad-list"><p class="muted">없음</p></div>
+      </section>
+      <section class="card" aria-label="Discord 알림 미리보기">
+        <div class="row" style="margin-bottom:10px"><h2>Discord 알림</h2></div>
+        <div class="discord" id="discord">이상 거래 저장 시 표시</div>
+      </section>
+    </div>
+  </div>
+</main>
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var fmt = function (n) { return Number(n).toLocaleString("ko-KR"); };
+  var tracing = null, traceTimer = null;
+  var last = null;          // latest /api/stats
+  var base = null;          // counts at the last run start (idle: follows current counts)
+  var frozen = false;       // true after the first 실행
+  var since = 0;            // server time of the last 실행; the bad-transaction list shows only newer ones
+  var COUNTS = ["kafka_in", "kafka_done", "detected", "stored", "suspicious"];
+
+  function setMode(load) {
+    $("mode-load").setAttribute("aria-pressed", String(load));
+    $("mode-explain").setAttribute("aria-pressed", String(!load));
+    $("load").hidden = !load;
+    $("data").hidden = !load;
+    $("explain").hidden = load;
+    if (load) loadDataset(); else loadNext();
+    $("subtitle").textContent = load ? "대량 거래의 처리 현황과 이상 거래" : "거래 1건의 5단계 처리 과정";
+  }
+  $("mode-explain").onclick = function () { setMode(false); };
+  $("mode-load").onclick = function () { setMode(true); };
+
+  // 선택 칩(라디오 역할): 하나만 선택, 값은 data-value
+  function chips(id) {
+    var g = $(id);
+    g.addEventListener("click", function (e) {
+      var b = e.target.closest("button[role=radio]");
+      if (!b || g.dataset.locked === "true") return;
+      Array.prototype.forEach.call(g.querySelectorAll("button"), function (x) {
+        x.setAttribute("aria-checked", String(x === b));
+      });
+    });
+    return {
+      value: function () { return g.querySelector('[aria-checked="true"]').dataset.value; },
+      lock: function (on) { g.dataset.locked = String(on); }
+    };
+  }
+  var kindChips = chips("g-kind"), rateChips = chips("g-rate"), countChips = chips("g-count");
+
+  function el(tag, text, cls) {
+    var e = document.createElement(tag);
+    if (text != null) e.textContent = text;
+    if (cls) e.className = cls;
+    return e;
+  }
+  function showProblem(msg) {
+    var p = $("problem");
+    p.hidden = !msg;
+    p.textContent = msg || "";
+  }
+
+
+  // ---- 정답 데이터 미리보기 (PaySim 원본 + isFraud 라벨)
+  var KO_TYPE = { TRANSFER: "이체", CASH_OUT: "현금 인출", PAYMENT: "결제", CASH_IN: "현금 입금", DEBIT: "직불" };
+  function badge(item) {
+    if (item.fraud) return el("span", "사기", "badge fraud");
+    if (item.scored === false) return el("span", "정상 (판정 제외)", "badge na");
+    return el("span", "정상", "badge ok");
+  }
+  var previewDone = false;   // true: 미리보기가 "방금 전송한 구간"을 보여주는 중
+  function setPreviewDone(done) {
+    previewDone = done;
+    $("data-title").textContent = done ? "방금 전송한 데이터" : "전송 예정 데이터";
+    $("next-window").hidden = !done;
+  }
+  function loadDataset() {
+    setPreviewDone(false);
+    return fetch("/api/dataset?count=" + parseInt(countChips.value(), 10)).then(function (r) { return r.json(); }).then(function (d) {
+      var err = $("data-error");
+      err.hidden = d.ok;
+      $("data-facts").hidden = $("data-table").hidden = !d.ok;
+      if (!d.ok) { err.textContent = d.error; return; }
+      $("data-range").textContent = d.total ? "원본 " + fmt(d.first_row) + " ~ " + fmt(d.last_row) + "번 행 · step " + d.step_from + "~" + d.step_to : "";
+      $("f-total").textContent = fmt(d.total) + "건";
+      $("f-targets").textContent = fmt(d.targets) + "건";
+      $("f-fraud").textContent = fmt(d.fraud) + "건";
+      var box = $("data-rows");
+      box.textContent = "";
+      var seen = {};
+      d.frauds.concat(d.head).forEach(function (it) {
+        if (seen[it.row]) return;
+        seen[it.row] = 1;
+        var row = el("div", null, "tr");
+        row.appendChild(el("span", "#" + fmt(it.row)));
+        row.appendChild(el("span", KO_TYPE[it.type] || it.type));
+        row.appendChild(el("span", fmt(it.amount) + "원"));
+        row.appendChild(badge(it));
+        box.appendChild(row);
+      });
+      if (!d.total) box.appendChild(el("p", "더 보낼 PaySim 거래가 없습니다.", "muted"));
+    }).catch(function () {});
+  }
+  $("g-count").addEventListener("click", function () { if (!loadRunning) loadDataset(); });
+  $("next-window").onclick = function () { loadDataset(); };
+
+  var nextKind = null;
+  function loadNext() {
+    var kind = kindChips.value();
+    nextKind = kind;
+    fetch("/api/next?kind=" + kind).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || r.status); return j; }); }).then(function (d) {
+      if (nextKind !== kind) return;
+      var t = d.tx;
+      $("next-text").textContent = "#" + fmt(d.row) + " · " + (KO_TYPE[t.type] || t.type) + " " + fmt(t.amount) + "원 · " + t.nameOrig + " → " + t.nameDest;
+      var a = $("next-answer");
+      a.textContent = "";
+      a.appendChild(el("span", d.answer ? "정답: 사기" : "정답: 정상", d.answer ? "badge fraud" : "badge ok"));
+    }).catch(function (e) { $("next-text").textContent = "다음 거래를 불러오지 못했습니다 (" + e.message + ")"; });
+  }
+  $("g-kind").addEventListener("click", loadNext);
+
+  // ---- 실행 결과 vs 정답
+  function loadResult(l) {
+    if (!l.first_row || !l.last_row) { $("result").hidden = true; return; }
+    fetch("/api/result?first=" + l.first_row + "&last=" + l.last_row).then(function (r) { return r.json(); }).then(function (r) {
+      $("result").hidden = false;
+      $("r-tp").textContent = fmt(r.tp); $("r-fn").textContent = fmt(r.fn);
+      $("r-fp").textContent = fmt(r.fp); $("r-tn").textContent = fmt(r.tn);
+    }).catch(function () {});
+  }
+
+  // 실행을 누르면 그 시점의 누적 건수를 기준(0)으로 삼아 "이번 실행" 건수만 보여준다.
+  function startRun() {
+    if (!last) return false;
+    base = {};
+    COUNTS.forEach(function (k) { base[k] = last[k]; });
+    since = last.server_time;
+    frozen = true;
+    renderBad([]);
+    return true;
+  }
+  function delta(k) { return base ? Math.max(last[k] - base[k], 0) : 0; }
+
+  function renderStats(s) {
+    if (!s.ready) { showProblem("데이터 불러오는 중 (" + (s.error || "서비스 준비 중") + ")"); return; }
+    last = s;
+    if (!frozen) {
+      base = {};
+      COUNTS.forEach(function (k) { base[k] = s[k]; });
+      since = s.server_time;
+    }
+    showProblem(s.error ? "데이터 일부 조회 실패: " + s.error : "");
+    $("s-kafka").textContent = fmt(delta("kafka_in"));
+    $("s-kafka-sub").textContent = "대기 " + fmt(s.lag) + "건";
+    $("s-redis").textContent = fmt(delta("kafka_done"));
+    $("s-model").textContent = fmt(delta("detected"));
+    $("s-db").textContent = fmt(delta("stored"));
+    $("s-alert").textContent = fmt(delta("suspicious"));
+    $("k-in").textContent = s.in_rate;
+    $("k-done").textContent = s.done_rate;
+    $("k-lag").textContent = fmt(s.lag);
+    var d = delta("detected");
+    $("k-ratio").textContent = d ? (100 * delta("suspicious") / d).toFixed(2) : "0";
+    drawChart(s.history || []);
+  }
+
+  function drawChart(points) {
+    var svg = $("chart"), ns = "http://www.w3.org/2000/svg";
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var max = 10;
+    points.forEach(function (p) { max = Math.max(max, p["in"], p.done); });
+    max = Math.ceil(max / 10) * 10;
+    var x0 = 50, x1 = 750, y0 = 20, y1 = 220;
+    [0, .5, 1].forEach(function (f) {
+      var y = y1 - (y1 - y0) * f;
+      var l = document.createElementNS(ns, "line");
+      l.setAttribute("x1", x0); l.setAttribute("x2", x1); l.setAttribute("y1", y); l.setAttribute("y2", y);
+      l.setAttribute("stroke", "#F2F4F6"); svg.appendChild(l);
+      var t = document.createElementNS(ns, "text");
+      t.setAttribute("x", x0 - 6); t.setAttribute("y", y + 4); t.setAttribute("text-anchor", "end");
+      t.setAttribute("font-size", "12"); t.setAttribute("fill", "#8B95A1"); t.textContent = Math.round(max * f);
+      svg.appendChild(t);
+    });
+    [["in", "#B0B8C1"], ["done", "#3182F6"]].forEach(function (series) {
+      if (points.length < 2) return;
+      var pts = points.map(function (p, i) {
+        return (x0 + (x1 - x0) * i / (points.length - 1)).toFixed(1) + "," + (y1 - (y1 - y0) * p[series[0]] / max).toFixed(1);
+      }).join(" ");
+      var pl = document.createElementNS(ns, "polyline");
+      pl.setAttribute("points", pts); pl.setAttribute("fill", "none");
+      pl.setAttribute("stroke", series[1]); pl.setAttribute("stroke-width", "3"); svg.appendChild(pl);
+    });
+  }
+
+  function renderBad(rows) {
+    var box = $("bad-list");
+    box.textContent = "";
+    if (!rows.length) { box.appendChild(el("p", "없음", "muted")); return; }
+    rows.forEach(function (r) {
+      var row = el("div", null, "list-row");
+      row.appendChild(el("span", r.time));
+      row.appendChild(el("span", r.type));
+      row.appendChild(el("span", fmt(r.amount)));
+      var score = el("strong", Number(r.score).toFixed(2));
+      score.style.color = "#F04452";
+      row.appendChild(score);
+      box.appendChild(row);
+    });
+    var r0 = rows[0];
+    $("discord").textContent = "!! 이상 거래 발생 !!\n시각: " + r0.time + "\n거래 계좌: " + r0.nameOrig + "\n거래 유형: " + r0.type;
+  }
+
+  function renderTrace(t) {
+    $("trace-empty").hidden = true;
+    $("trace-id").textContent = t.tx_id;
+    var box = $("trace");
+    box.textContent = "";
+    t.stages.forEach(function (st, i) {
+      var bad = st.key === "model" && st.suspicious;
+      var row = el("div", null, "step " + (st.done ? (bad ? "bad" : "done") : "pending"));
+      row.appendChild(el("span", String(i + 1), "dot"));
+      var body = el("div", null, "body");
+      body.appendChild(el("strong", st.title));
+      if (st.text) body.appendChild(el("div", st.text, "muted"));
+      if (st.key === "model" && st.score != null) {
+        var bar = el("div", null, "bar");
+        var fill = el("i"); fill.style.width = Math.min(st.score * 100, 100) + "%";
+        var mark = el("b"); mark.style.left = Math.min(st.threshold * 100, 100) + "%";
+        bar.appendChild(fill); bar.appendChild(mark); body.appendChild(bar);
+        (st.reasons || []).forEach(function (r) { body.appendChild(el("div", "· " + r, "muted")); });
+      }
+      if (!st.done) body.appendChild(el("div", "대기", "muted"));
+      row.appendChild(body);
+      box.appendChild(row);
+    });
+    var model = t.stages[2];
+    var old = $("verdict");
+    if (old) old.remove();
+    if (t.answer !== null && model.suspicious !== null && model.done) {
+      var hit = (t.answer === model.suspicious);
+      var v = el("div", (t.answer ? "정답: 사기" : "정답: 정상") + " · 모델 판정: " + (model.suspicious ? "이상 거래" : "정상") + " → " + (hit ? "일치" : "불일치"), "verdict " + (hit ? "good" : "badv"));
+      v.id = "verdict";
+      box.parentNode.appendChild(v);
+    }
+    return t.stages.every(function (s) { return s.done; }) ||
+      (model.done && model.suspicious === null) ||
+      (t.stages[3].done && model.suspicious === false);
+  }
+
+  function pollTrace() {
+    if (!tracing) return;
+    fetch("/api/trace/" + encodeURIComponent(tracing)).then(function (r) { return r.json(); }).then(function (t) {
+      if (renderTrace(t)) { tracing = null; return; }
+      traceTimer = setTimeout(pollTrace, 700);
+    }).catch(function () { traceTimer = setTimeout(pollTrace, 2000); });
+  }
+
+  // 설명 모드 실행: 선택한 종류의 거래 1건 전송
+  $("run-explain").onclick = function () {
+    var button = this;
+    if (!startRun()) { showProblem("데이터 불러오는 중, 잠시 후 다시 실행"); return; }
+    var kind = kindChips.value();
+    button.disabled = true;
+    fetch("/api/inject", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: kind }) })
+      .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function (res) {
+        clearTimeout(traceTimer);
+        tracing = res.tx_id;
+        pollTrace();
+        setTimeout(loadNext, 600);
+      })
+      .catch(function (e) { showProblem("거래 전송 실패 (" + e.message + ")"); })
+      .then(function () { button.disabled = false; });
+  };
+
+  // 부하 모드 실행/중지
+  var loadRunning = false;
+  var ranHere = false;   // 이 화면에서 부하 모드 실행을 눌렀는지
+  function renderLoad(l) {
+    loadRunning = !!l.running;
+    var b = $("run-load");
+    b.textContent = loadRunning ? "중지" : "실행";
+    b.classList.toggle("stop", loadRunning);
+    rateChips.lock(loadRunning); countChips.lock(loadRunning);
+    var text = "대기 중";
+    if (l.running) text = "전송 중 " + fmt(l.sent) + " / " + fmt(l.total) + "건 (" + fmt(l.rate) + "건/초)";
+    else if (!ranHere) text = "대기 중";
+    else if (l.error) text = l.error;
+    else if (l.total) text = "전송 종료 " + fmt(l.sent) + " / " + fmt(l.total) + "건";
+    $("load-progress").textContent = text;
+    var wasRunning = renderLoad.was;
+    renderLoad.was = loadRunning;
+    // 결과는 이 화면에서 실행한 전송에 대해서만 보여준다 (서버가 기억하는 이전 실행 결과는 숨김)
+    if (ranHere && (l.running || wasRunning || (last && last.lag > 0) || !renderLoad.shown)) {
+      renderLoad.shown = true;
+      loadResult(l);
+    }
+    if (wasRunning && !loadRunning) setPreviewDone(true);
+  }
+  $("run-load").onclick = function () {
+    if (loadRunning) {
+      fetch("/api/load/stop", { method: "POST" }).catch(function () {});
+      return;
+    }
+    // 미리보기가 이미 보낸 구간이면 먼저 다음 구간으로 갱신해서, 화면에 보이는 정답과 전송 데이터를 일치시킨다
+    var ready = previewDone ? loadDataset() : Promise.resolve();
+    ready.then(function () {
+      if (!startRun()) { showProblem("데이터 불러오는 중, 잠시 후 다시 실행"); return; }
+      var body = JSON.stringify({ rate: parseInt(rateChips.value(), 10), count: parseInt(countChips.value(), 10) });
+      return fetch("/api/load/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: body })
+        .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || r.status); return j; }); })
+        .then(function (l) { ranHere = true; $("result").hidden = true; renderLoad(l); })
+        .catch(function (e) { showProblem("전송 시작 실패 (" + e.message + ")"); });
+    });
+  };
+
+  function tick() {
+    fetch("/api/stats").then(function (r) { return r.json(); }).then(renderStats).catch(function () {});
+    fetch("/api/load").then(function (r) { return r.json(); }).then(renderLoad).catch(function () {});
+    if (frozen) {
+      fetch("/api/suspicious?limit=8&since=" + since).then(function (r) { return r.json(); }).then(renderBad).catch(function () {});
+    }
+  }
+  setMode(false);
+  tick();
+  setInterval(tick, 1500);
+})();
+</script>
+</body>
+</html>

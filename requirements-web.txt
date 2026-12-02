@@ -1,0 +1,6 @@
+# Web screen service (services/web). Separate from the detector image.
+fastapi==0.115.6
+uvicorn==0.34.0
+kafka-python==3.0.13
+redis==6.4.0
+PyMySQL==1.1.1

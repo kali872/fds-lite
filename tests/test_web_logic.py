@@ -1,0 +1,74 @@
+"""Checks for the web screen's pure logic (no Kafka, MySQL or Redis needed)."""
+
+import unittest
+
+from services.state.destination_history import validate_transaction
+from services.web import logic
+
+
+class RateTests(unittest.TestCase):
+    def test_rates_use_recent_window(self):
+        samples = [(0, 0, 0), (1, 100, 40), (2, 200, 80), (3, 300, 120)]
+        self.assertEqual(logic.rates(samples, window=2), (100.0, 40.0))
+
+    def test_rates_with_too_few_samples(self):
+        self.assertEqual(logic.rates([(0, 5, 5)]), (0.0, 0.0))
+
+    def test_rates_never_negative(self):
+        self.assertEqual(logic.rates([(0, 10, 10), (1, 5, 5)]), (0.0, 0.0))
+
+
+class TraceTests(unittest.TestCase):
+    TX = {"type": "TRANSFER", "amount": 2500000.0, "nameOrig": "C1", "nameDest": "M1"}
+    CACHED = {
+        "status": "evaluated",
+        "features": {"dest_prev_count": 0, "amount_ratio": 1.0},
+        "prediction": {"risk_score": 0.93, "threshold": 0.7, "is_suspicious": True},
+    }
+
+    def test_done_key_matches_worker_format(self):
+        key = logic.done_key("run1", "paysim-v1:5")
+        self.assertTrue(key.startswith("fds:state:run1:done:"))
+        self.assertEqual(len(key.rsplit(":", 1)[1]), 64)
+
+    def test_only_first_stage_done_right_after_sending(self):
+        stages = logic.trace_stages(self.TX, None, None, None)
+        self.assertEqual([s["done"] for s in stages], [True, False, False, False, False])
+
+    def test_suspicious_trace_completes_with_alert_and_reasons(self):
+        det = {"is_suspicious": 1}
+        stages = logic.trace_stages(self.TX, self.CACHED, det, {"tx_id": "x"})
+        self.assertTrue(all(s["done"] for s in stages))
+        self.assertTrue(stages[2]["suspicious"])
+        self.assertIn("처음 거래하는", stages[2]["reasons"][0])
+
+    def test_normal_trace_has_no_alert(self):
+        cached = {"status": "evaluated", "features": {"dest_prev_count": 3, "amount_ratio": 0.01},
+                  "prediction": {"risk_score": 0.01, "threshold": 0.7, "is_suspicious": False}}
+        stages = logic.trace_stages(self.TX, cached, {"is_suspicious": 0}, {"tx_id": "x"})
+        self.assertFalse(stages[4]["done"])
+        self.assertEqual(stages[2]["reasons"], [])
+
+    def test_non_model_type_marks_model_stage_done_without_score(self):
+        cached = {"status": "not_evaluated", "features": {"dest_prev_count": 1, "amount_ratio": 0.1}, "prediction": None}
+        stages = logic.trace_stages(dict(self.TX, type="PAYMENT"), cached, None, None)
+        self.assertTrue(stages[2]["done"])
+        self.assertIsNone(stages[2]["score"])
+
+
+class LoadLimitTests(unittest.TestCase):
+    def test_clamp_load_limits(self):
+        self.assertEqual(logic.clamp_load(100, 1000), (100, 1000))
+        for rate, count in ((0, 10), (5001, 10), (10, 0), (10, 20001), ("5", 10)):
+            with self.assertRaises(ValueError):
+                logic.clamp_load(rate, count)
+
+    def test_real_row_number_ignores_non_paysim_ids(self):
+        self.assertEqual(logic.real_row_number("paysim-v1:5562494"), 5562494)
+        self.assertIsNone(logic.real_row_number("other:1"))
+        self.assertIsNone(logic.real_row_number("paysim-v1:abc"))
+        self.assertIsNone(logic.real_row_number("paysim-v1:9000001800000000"))  # old demo-only ids
+
+
+if __name__ == "__main__":
+    unittest.main()
