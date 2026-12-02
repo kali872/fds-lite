@@ -463,6 +463,7 @@
 
   // 부하 모드 실행/중지
   var loadRunning = false;
+  var ranHere = false;   // 이 화면에서 부하 모드 실행을 눌렀는지
   function renderLoad(l) {
     loadRunning = !!l.running;
     var b = $("run-load");
@@ -471,12 +472,14 @@
     rateChips.lock(loadRunning); countChips.lock(loadRunning);
     var text = "대기 중";
     if (l.running) text = "전송 중 " + fmt(l.sent) + " / " + fmt(l.total) + "건 (" + fmt(l.rate) + "건/초)";
+    else if (!ranHere) text = "대기 중";
     else if (l.error) text = l.error;
     else if (l.total) text = "전송 종료 " + fmt(l.sent) + " / " + fmt(l.total) + "건";
     $("load-progress").textContent = text;
     var wasRunning = renderLoad.was;
     renderLoad.was = loadRunning;
-    if (l.running || wasRunning || (last && last.lag > 0) || !renderLoad.shown) {
+    // 결과는 이 화면에서 실행한 전송에 대해서만 보여준다 (서버가 기억하는 이전 실행 결과는 숨김)
+    if (ranHere && (l.running || wasRunning || (last && last.lag > 0) || !renderLoad.shown)) {
       renderLoad.shown = true;
       loadResult(l);
     }
@@ -491,7 +494,7 @@
     var body = JSON.stringify({ rate: parseInt(rateChips.value(), 10), count: parseInt(countChips.value(), 10) });
     fetch("/api/load/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: body })
       .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || r.status); return j; }); })
-      .then(renderLoad)
+      .then(function (l) { ranHere = true; $("result").hidden = true; renderLoad(l); })
       .catch(function (e) { showProblem("전송 시작 실패 (" + e.message + ")"); });
   };
 
