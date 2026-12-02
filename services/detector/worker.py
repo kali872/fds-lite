@@ -10,6 +10,8 @@ import json
 import logging
 import math
 import os
+import signal
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -216,24 +218,73 @@ class DetectorWorker:
         return result
 
 
-def consume(consumer, worker, commit, max_messages=None):
-    """Commit EXACTLY the next offset of the successful record, never a batch."""
-    count = 0
-    for record in consumer:
-        result = worker.handle(record.value, record.key)
-        commit(record.topic, record.partition, record.offset + 1)
-        LOG.info(
-            "tx_id=%s status=%s dest_prev_count=%s risk_score=%s partition=%s offset=%s",
-            result["tx_id"],
-            result["status"],
-            result["features"]["dest_prev_count"],
-            (result["prediction"] or {}).get("risk_score"),
-            record.partition,
-            record.offset,
+class OffsetBatcher:
+    """Remember the next offset of every SUCCESSFUL record and commit them together.
+
+    Only offsets of records that were fully handled (API stored) are ever added, so a
+    commit can never move past an unfinished record. Committing every record costs one
+    Kafka round trip (about 7 ms here); batching removes that wait. If the worker stops
+    before a flush, the last few records are delivered again; Redis (`done` key) and the
+    API (`ALREADY_STORED`) make that harmless.
+    """
+
+    def __init__(self, commit, max_records=1, max_seconds=0.2, clock=time.monotonic):
+        if max_records < 1 or max_seconds <= 0:
+            raise ValueError("Commit batch size and interval must be positive")
+        self._commit, self.max_records, self.max_seconds = commit, max_records, max_seconds
+        self._clock = clock
+        self.pending = {}
+        self._count = 0
+        self._first = None
+
+    def add(self, topic, partition, next_offset):
+        key = (topic, partition)
+        self.pending[key] = max(next_offset, self.pending.get(key, 0))
+        self._count += 1
+        if self._first is None:
+            self._first = self._clock()
+        if self._count >= self.max_records or self._clock() - self._first >= self.max_seconds:
+            self.flush()
+
+    def flush(self):
+        if not self.pending:
+            return
+        self._commit(dict(self.pending))  # if this raises, nothing is forgotten
+        self.pending.clear()
+        self._count = 0
+        self._first = None
+
+
+def consume(consumer, worker, commit=None, max_messages=None, batcher=None):
+    """Handle records in order; commit only offsets of records that succeeded.
+
+    Without a batcher every record is committed on its own (`commit(topic, partition,
+    next_offset)`). With one, commits are grouped, and whatever already succeeded is
+    committed before an error or a stop leaves this function.
+    """
+    if batcher is None:
+        batcher = OffsetBatcher(
+            lambda offsets: [commit(t, p, o) for (t, p), o in offsets.items()]
         )
-        count += 1
-        if max_messages is not None and count >= max_messages:
-            break
+    count = 0
+    try:
+        for record in consumer:
+            result = worker.handle(record.value, record.key)
+            batcher.add(record.topic, record.partition, record.offset + 1)
+            LOG.info(
+                "tx_id=%s status=%s dest_prev_count=%s risk_score=%s partition=%s offset=%s",
+                result["tx_id"],
+                result["status"],
+                result["features"]["dest_prev_count"],
+                (result["prediction"] or {}).get("risk_score"),
+                record.partition,
+                record.offset,
+            )
+            count += 1
+            if max_messages is not None and count >= max_messages:
+                break
+    finally:
+        batcher.flush()
     return count
 
 
@@ -251,7 +302,7 @@ def main(argv=None):
     logging.getLogger("kafka").setLevel(logging.WARNING)
     redis_client = consumer = None
     try:
-        from kafka import KafkaConsumer, TopicPartition
+        from kafka import ConsumerRebalanceListener, KafkaConsumer, TopicPartition
         from kafka.structs import OffsetAndMetadata
 
         from ml.predict import FraudPredictor
@@ -281,12 +332,31 @@ def main(argv=None):
             max_poll_records=1,
             max_poll_interval_ms=300000,
             allow_auto_create_topics=False,
+            consumer_timeout_ms=500,  # lets an idle worker flush pending commits
         )
         if settings.topic not in consumer.topics():
             raise WorkerError(
                 "Kafka topic does not exist; create the configured topic first"
             )
-        consumer.subscribe([settings.topic])
+        batcher = OffsetBatcher(
+            lambda offsets: consumer.commit(
+                {
+                    TopicPartition(t, p): OffsetAndMetadata(o, "")
+                    for (t, p), o in offsets.items()
+                }
+            ),
+            max_records=int(os.environ.get("FDS_COMMIT_BATCH", "50")),
+            max_seconds=float(os.environ.get("FDS_COMMIT_INTERVAL", "0.2")),
+        )
+
+        class FlushBeforeRebalance(ConsumerRebalanceListener):
+            def on_partitions_revoked(self, revoked):
+                batcher.flush()  # commit finished work before another worker takes over
+
+            def on_partitions_assigned(self, assigned):
+                pass
+
+        consumer.subscribe([settings.topic], listener=FlushBeforeRebalance())
         LOG.info(
             "Worker ready: topic=%s run_id=%s model=%s threshold=%.12g",
             settings.topic,
@@ -295,12 +365,15 @@ def main(argv=None):
             worker.threshold,
         )
 
-        def commit(topic, partition, next_offset):
-            consumer.commit(
-                {TopicPartition(topic, partition): OffsetAndMetadata(next_offset, "")}
-            )
+        # docker stop sends SIGTERM: stop through the normal path so pending commits flush.
+        def stop(_signum, _frame):
+            raise KeyboardInterrupt
 
-        consume(consumer, worker, commit, args.max_messages)
+        signal.signal(signal.SIGTERM, stop)
+        done = 0
+        while args.max_messages is None or done < args.max_messages:
+            left = None if args.max_messages is None else args.max_messages - done
+            done += consume(consumer, worker, max_messages=left, batcher=batcher)
         return 0
     except KeyboardInterrupt:
         LOG.info("Worker stopped; unfinished record remains uncommitted")
