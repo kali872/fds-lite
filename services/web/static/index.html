@@ -61,7 +61,9 @@
   .chips button:hover{background:#F2F4F6}
   .chips button[aria-checked="true"]{background:var(--blue-bg);color:var(--blue);border-color:var(--blue);font-weight:700}
   .chips[data-locked="true"] button{opacity:.5;pointer-events:none}
-  .runbar{display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .runbar{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .runbar button.run{margin-left:0}
+  .runbar .progress{margin-right:auto}
   button.run{background:var(--blue);color:#fff;font-weight:700;min-width:140px;min-height:52px;font-size:16px;margin-left:auto}
   button.run:hover{background:#1B64DA}
   button.run.stop{background:var(--red)} button.run.stop:hover{background:#D93A47}
@@ -127,7 +129,7 @@
         <div id="trace"></div>
       </section>
       <section id="data" class="card" aria-label="전송 예정 데이터" hidden>
-        <div class="row" style="margin-bottom:6px"><h2>전송 예정 데이터 · 정답 포함</h2><span class="muted" id="data-range"></span></div>
+        <div class="row" style="margin-bottom:6px"><h2 id="data-title">전송 예정 데이터 · 정답 포함</h2><span class="muted" id="data-range"></span></div>
         <div class="controls">
           <div class="field"><span class="flabel" id="l-rate">전송 속도</span>
             <div class="chips" role="radiogroup" aria-labelledby="l-rate" id="g-rate">
@@ -145,6 +147,7 @@
           </div>
           <div class="runbar">
             <span class="progress" id="load-progress" aria-live="polite">대기 중</span>
+            <button type="button" id="next-window" hidden>다음 전송 데이터 보기</button>
             <button type="button" id="run-load" class="run">실행</button>
           </div>
         </div>
@@ -257,8 +260,15 @@
     if (item.scored === false) return el("span", "정상 (판정 제외)", "badge na");
     return el("span", "정상", "badge ok");
   }
+  var previewDone = false;   // true: 미리보기가 "방금 전송한 구간"을 보여주는 중
+  function setPreviewDone(done) {
+    previewDone = done;
+    $("data-title").textContent = done ? "방금 전송한 데이터 · 정답 포함" : "전송 예정 데이터 · 정답 포함";
+    $("next-window").hidden = !done;
+  }
   function loadDataset() {
-    fetch("/api/dataset?count=" + parseInt(countChips.value(), 10)).then(function (r) { return r.json(); }).then(function (d) {
+    setPreviewDone(false);
+    return fetch("/api/dataset?count=" + parseInt(countChips.value(), 10)).then(function (r) { return r.json(); }).then(function (d) {
       var err = $("data-error");
       err.hidden = d.ok;
       $("data-facts").hidden = $("data-table").hidden = !d.ok;
@@ -289,6 +299,7 @@
     }).catch(function () {});
   }
   $("g-count").addEventListener("click", function () { if (!loadRunning) loadDataset(); });
+  $("next-window").onclick = function () { loadDataset(); };
 
   var nextKind = null;
   function loadNext() {
@@ -483,19 +494,23 @@
       renderLoad.shown = true;
       loadResult(l);
     }
-    if (wasRunning && !loadRunning) loadDataset();
+    if (wasRunning && !loadRunning) setPreviewDone(true);
   }
   $("run-load").onclick = function () {
     if (loadRunning) {
       fetch("/api/load/stop", { method: "POST" }).catch(function () {});
       return;
     }
-    if (!startRun()) { showProblem("데이터 불러오는 중, 잠시 후 다시 실행"); return; }
-    var body = JSON.stringify({ rate: parseInt(rateChips.value(), 10), count: parseInt(countChips.value(), 10) });
-    fetch("/api/load/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: body })
-      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || r.status); return j; }); })
-      .then(function (l) { ranHere = true; $("result").hidden = true; renderLoad(l); })
-      .catch(function (e) { showProblem("전송 시작 실패 (" + e.message + ")"); });
+    // 미리보기가 이미 보낸 구간이면 먼저 다음 구간으로 갱신해서, 화면에 보이는 정답과 전송 데이터를 일치시킨다
+    var ready = previewDone ? loadDataset() : Promise.resolve();
+    ready.then(function () {
+      if (!startRun()) { showProblem("데이터 불러오는 중, 잠시 후 다시 실행"); return; }
+      var body = JSON.stringify({ rate: parseInt(rateChips.value(), 10), count: parseInt(countChips.value(), 10) });
+      return fetch("/api/load/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: body })
+        .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.detail || r.status); return j; }); })
+        .then(function (l) { ranHere = true; $("result").hidden = true; renderLoad(l); })
+        .catch(function (e) { showProblem("전송 시작 실패 (" + e.message + ")"); });
+    });
   };
 
   function tick() {
