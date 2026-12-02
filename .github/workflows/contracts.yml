@@ -1,0 +1,59 @@
+name: Data contracts
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paysim-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install data and state dependencies
+        run: python -m pip install -r requirements-data.txt -r requirements-state.txt
+      - name: Check preprocessing and replay agree on transaction IDs
+        run: |
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          cat > "$tmp/paysim.csv" <<'CSV'
+          step,type,amount,nameOrig,oldbalanceOrg,nameDest,isFraud,isFlaggedFraud
+          323,TRANSFER,10,C1,20,C9,0,0
+          324,CASH_OUT,20,C2,100,C9,0,0
+          379,TRANSFER,50,C3,0,C9,1,0
+          CSV
+          python services/data/preprocess.py --input "$tmp/paysim.csv" --output-dir "$tmp"
+          python services/data/replayer.py --input "$tmp/paysim.csv" --dry-run --rate 0 > "$tmp/replay.txt"
+          python - "$tmp" <<'PY'
+          import csv
+          import json
+          import sys
+          from pathlib import Path
+
+          from services.state.destination_history import validate_transaction
+
+          output = Path(sys.argv[1])
+          for split, step in (("train", 323), ("valid", 324), ("test", 379)):
+              with (output / f"{split}.csv").open(newline="") as handle:
+                  rows = list(csv.DictReader(handle))
+              assert [int(row["step"]) for row in rows] == [step], (split, rows)
+          assert rows[0]["amount_ratio"] == ""
+          assert rows[0]["dest_prev_count"] == "2"
+          messages = [json.loads(line) for line in (output / "replay.txt").read_text(encoding="utf-8").splitlines()
+                      if line.startswith("{")]
+          assert len(messages) == 1, messages
+          transaction = messages[0]
+          validate_transaction(transaction)
+          labels = (output / "labels_test_from_step379.txt").read_text().splitlines()[1:]
+          assert transaction["tx_id"] == f'paysim-v1:{rows[0]["tx_id"]}' == "paysim-v1:3"
+          assert labels == [f'{transaction["tx_id"]} true false'], labels
+          PY

@@ -1,0 +1,25 @@
+name: Container build
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  detector-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the worker and replayer image
+        run: docker build -f infra/python/Dockerfile -t fds-detector-ci .
+      - name: Check both container entry points
+        run: |
+          docker run --rm fds-detector-ci python -c 'from ml.predict import FraudPredictor'
+          docker run --rm fds-detector-ci python -m services.detector.worker --help
+          docker run --rm fds-detector-ci python services/data/replayer.py --help
