@@ -14,6 +14,7 @@ import fakeredis
 from services.detector.worker import (
     DetectorWorker,
     HttpSink,
+    OffsetBatcher,
     Settings,
     WorkerError,
     consume,
@@ -176,6 +177,57 @@ class WorkerTests(unittest.TestCase):
             consume([self.record(), second, self.record(12)], self.worker, commit)
         commit.assert_called_once_with("fds.transactions", 2, 43)
         self.assertEqual(self.predictor.predict.call_count, 2)
+
+    # ---- batched commits: same safety rule, fewer Kafka round trips
+
+    def test_batch_commits_once_with_latest_offset_per_partition(self):
+        commit = Mock()
+        batcher = OffsetBatcher(commit, max_records=3)
+        records = [self.record(11), self.record(12), self.record(13)]
+        for index, record in enumerate(records):
+            record.offset = 42 + index
+        consume(records, self.worker, batcher=batcher)
+        commit.assert_called_once_with({("fds.transactions", 2): 45})
+
+    def test_batch_flushes_remaining_records_when_input_ends(self):
+        commit = Mock()
+        batcher = OffsetBatcher(commit, max_records=50)
+        consume([self.record(11)], self.worker, batcher=batcher)
+        commit.assert_called_once_with({("fds.transactions", 2): 43})
+
+    def test_batch_commits_finished_records_but_never_the_failed_one(self):
+        self.sink.save.side_effect = [None, WorkerError("failed")]
+        commit = Mock()
+        first, second = self.record(11), self.record(12)
+        first.offset, second.offset = 10, 11
+        with self.assertRaises(WorkerError):
+            consume([first, second], self.worker, batcher=OffsetBatcher(commit, max_records=50))
+        commit.assert_called_once_with({("fds.transactions", 2): 11})
+
+    def test_batch_flushes_when_the_time_limit_passes(self):
+        now = [0.0]
+        commit = Mock()
+        batcher = OffsetBatcher(commit, max_records=50, max_seconds=0.2, clock=lambda: now[0])
+        batcher.add("fds.transactions", 2, 5)
+        commit.assert_not_called()
+        now[0] = 0.25
+        batcher.add("fds.transactions", 2, 6)
+        commit.assert_called_once_with({("fds.transactions", 2): 6})
+
+    def test_failed_commit_keeps_pending_offsets_for_the_next_try(self):
+        commit = Mock(side_effect=[RuntimeError("broker down"), None])
+        batcher = OffsetBatcher(commit, max_records=50)
+        batcher.add("fds.transactions", 1, 9)
+        with self.assertRaises(RuntimeError):
+            batcher.flush()
+        batcher.flush()
+        self.assertEqual(commit.call_args.args[0], {("fds.transactions", 1): 9})
+
+    def test_batch_settings_must_be_positive(self):
+        with self.assertRaises(ValueError):
+            OffsetBatcher(Mock(), max_records=0)
+        with self.assertRaises(ValueError):
+            OffsetBatcher(Mock(), max_seconds=0)
 
 
 class HttpAndSettingsTests(unittest.TestCase):
