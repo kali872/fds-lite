@@ -33,6 +33,7 @@
   .kpis{display:flex;gap:12px;margin-bottom:22px}
   .kpis .card{flex:1;background:#F9FAFB;padding:18px 20px}
   .kpis .v{font-size:30px;font-weight:800;letter-spacing:-0.03em;font-variant-numeric:tabular-nums;margin-top:4px}
+  .sw{display:inline-block;width:12px;height:12px;border-radius:6px;margin-right:8px;vertical-align:-1px}
   .kpis small{font-size:14px;font-weight:500}
   .cols{display:flex;gap:20px;align-items:flex-start}
   .cols>.main{flex:1;min-width:0;display:flex;flex-direction:column;gap:16px}
@@ -128,8 +129,27 @@
         <p class="muted" id="trace-empty">실행 버튼을 누르면 거래 1건이 전송되고 5단계 진행 상황이 표시됩니다.</p>
         <div id="trace"></div>
       </section>
+      <section id="load" class="card" aria-label="처리 현황" hidden>
+        <div class="kpis" style="margin-bottom:16px">
+          <div class="card"><div class="muted"><i class="sw" style="background:#B0B8C1"></i>입력 속도</div><div class="v"><span id="k-in">0</span><small class="muted"> 건/초</small></div></div>
+          <div class="card"><div class="muted"><i class="sw" style="background:#3182F6"></i>처리 속도</div><div class="v"><span id="k-done">0</span><small class="muted"> 건/초</small></div></div>
+          <div class="card"><div class="muted">대기</div><div class="v"><span id="k-lag">0</span><small class="muted"> 건</small></div></div>
+          <div class="card"><div class="muted">이상 거래 비율</div><div class="v"><span id="k-ratio">0</span><small class="muted"> %</small></div></div>
+        </div>
+        <h2 style="margin-bottom:8px">초당 거래 건수</h2>
+        <svg id="chart" viewBox="0 0 760 260" role="img" aria-label="최근 1분 동안 들어온 거래와 처리한 거래의 초당 건수" style="width:100%;height:260px"></svg>
+        <div id="result" hidden>
+          <h2 style="margin:22px 0 10px">탐지 결과</h2>
+          <div class="facts">
+            <div class="fact"><div class="k">사기를 잡음</div><div class="v" id="r-tp" style="color:var(--blue)">0</div></div>
+            <div class="fact"><div class="k">사기를 놓침</div><div class="v" id="r-fn" style="color:var(--red)">0</div></div>
+            <div class="fact"><div class="k">정상을 사기로 오탐</div><div class="v" id="r-fp">0</div></div>
+            <div class="fact"><div class="k">정상을 정상으로</div><div class="v" id="r-tn">0</div></div>
+          </div>
+        </div>
+      </section>
       <section id="data" class="card" aria-label="전송 예정 데이터" hidden>
-        <div class="row" style="margin-bottom:6px"><h2 id="data-title">전송 예정 데이터 · 정답 포함</h2><span class="muted" id="data-range"></span></div>
+        <div class="row" style="margin-bottom:6px"><h2 id="data-title">전송 예정 데이터</h2><span class="muted" id="data-range"></span></div>
         <div class="controls">
           <div class="field"><span class="flabel" id="l-rate">전송 속도</span>
             <div class="chips" role="radiogroup" aria-labelledby="l-rate" id="g-rate">
@@ -151,38 +171,15 @@
             <button type="button" id="run-load" class="run">실행</button>
           </div>
         </div>
-        <p class="muted" id="data-note" style="margin:0 0 10px" hidden></p>
         <p class="muted" id="data-error" hidden></p>
         <div class="facts" id="data-facts">
           <div class="fact"><div class="k">전송할 거래</div><div class="v" id="f-total">-</div></div>
           <div class="fact"><div class="k">모델 판정 대상</div><div class="v" id="f-targets">-</div></div>
-          <div class="fact"><div class="k">정답: 사기</div><div class="v" id="f-fraud" style="color:var(--red)">-</div></div>
+          <div class="fact"><div class="k">사기</div><div class="v" id="f-fraud" style="color:var(--red)">-</div></div>
         </div>
         <div class="tbl" id="data-table" aria-label="전송 예정 거래 예시">
           <div class="tr th"><span>거래 번호</span><span>유형</span><span>금액</span><span>정답</span></div>
           <div id="data-rows"></div>
-        </div>
-      </section>
-      <section id="load" class="card" aria-label="처리 현황" hidden>
-        <div class="kpis" style="margin-bottom:16px">
-          <div class="card"><div class="muted">입력 속도</div><div class="v"><span id="k-in">0</span><small class="muted"> 건/초</small></div></div>
-          <div class="card"><div class="muted">처리 속도</div><div class="v"><span id="k-done">0</span><small class="muted"> 건/초</small></div></div>
-          <div class="card"><div class="muted">대기</div><div class="v"><span id="k-lag">0</span><small class="muted"> 건</small></div></div>
-          <div class="card"><div class="muted">이상 거래 비율</div><div class="v"><span id="k-ratio">0</span><small class="muted"> %</small></div></div>
-        </div>
-        <div class="row"><h2>최근 1분 · 입력 vs 처리</h2>
-          <span class="muted"><span style="color:#B0B8C1">━</span> 입력 &nbsp; <span style="color:var(--blue)">━</span> 처리</span></div>
-        <svg id="chart" viewBox="0 0 760 260" role="img" aria-label="최근 1분 동안 들어온 거래와 처리한 거래의 초당 건수" style="width:100%;height:260px"></svg>
-        <p class="muted">두 선의 간격 = 처리 지연</p>
-        <div id="result" hidden>
-          <h2 style="margin:22px 0 10px">탐지 결과 vs 정답</h2>
-          <div class="facts">
-            <div class="fact"><div class="k">사기를 잡음</div><div class="v" id="r-tp" style="color:var(--blue)">0</div></div>
-            <div class="fact"><div class="k">사기를 놓침</div><div class="v" id="r-fn" style="color:var(--red)">0</div></div>
-            <div class="fact"><div class="k">정상을 사기로 오탐</div><div class="v" id="r-fp">0</div></div>
-            <div class="fact"><div class="k">정상을 정상으로</div><div class="v" id="r-tn">0</div></div>
-          </div>
-          <p class="muted" id="r-note"></p>
         </div>
       </section>
     </div>
@@ -194,7 +191,6 @@
       <section class="card" aria-label="Discord 알림 미리보기">
         <div class="row" style="margin-bottom:10px"><h2>Discord 알림</h2></div>
         <div class="discord" id="discord">이상 거래 저장 시 표시</div>
-        <p class="muted" style="margin-top:8px;font-size:12px">미리보기 · 실제 전송은 Webhook 설정 시</p>
       </section>
     </div>
   </div>
@@ -263,7 +259,7 @@
   var previewDone = false;   // true: 미리보기가 "방금 전송한 구간"을 보여주는 중
   function setPreviewDone(done) {
     previewDone = done;
-    $("data-title").textContent = done ? "방금 전송한 데이터 · 정답 포함" : "전송 예정 데이터 · 정답 포함";
+    $("data-title").textContent = done ? "방금 전송한 데이터" : "전송 예정 데이터";
     $("next-window").hidden = !done;
   }
   function loadDataset() {
@@ -273,11 +269,6 @@
       err.hidden = d.ok;
       $("data-facts").hidden = $("data-table").hidden = !d.ok;
       if (!d.ok) { err.textContent = d.error; return; }
-      var note = $("data-note");
-      note.hidden = !d.total;
-      note.textContent = d.window_found
-        ? (d.skipped > 0 ? "정답 사기가 포함된 구간을 골랐습니다. (앞의 " + fmt(d.skipped) + "건은 건너뜀)" : "정답 사기가 포함된 구간입니다.")
-        : "정답 사기가 포함된 구간이 남아 있지 않아 이어서 전송합니다.";
       $("data-range").textContent = d.total ? "원본 " + fmt(d.first_row) + " ~ " + fmt(d.last_row) + "번 행 · step " + d.step_from + "~" + d.step_to : "";
       $("f-total").textContent = fmt(d.total) + "건";
       $("f-targets").textContent = fmt(d.targets) + "건";
@@ -323,8 +314,6 @@
       $("result").hidden = false;
       $("r-tp").textContent = fmt(r.tp); $("r-fn").textContent = fmt(r.fn);
       $("r-fp").textContent = fmt(r.fp); $("r-tn").textContent = fmt(r.tn);
-      var frauds = r.tp + r.fn;
-      $("r-note").textContent = "전송 " + fmt(l.sent) + "건 중 정답이 사기인 거래 " + fmt(l.fraud) + "건. 모델이 판정한 거래 기준 사기 " + fmt(frauds) + "건 중 " + fmt(r.tp) + "건을 잡았습니다.";
     }).catch(function () {});
   }
 
