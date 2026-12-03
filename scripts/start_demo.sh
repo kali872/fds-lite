@@ -79,13 +79,18 @@ case "$ROOT" in
     warn "iCloud 동기화 폴더일 수 있습니다. MySQL 마운트 오류가 나면 ~/dev 같은 경로로 옮기세요." ;;
 esac
 
+# 탐지 Worker 수 (Kafka 파티션이 4개라 1~4). 환경변수 > .env > 기본 4
+WORKERS="${WORKER_REPLICAS:-$(env_value WORKER_REPLICAS)}"; WORKERS="${WORKERS:-4}"
+case "$WORKERS" in 1|2|3|4) ;; *) die "WORKER_REPLICAS는 1~4 여야 합니다. (현재: $WORKERS)" ;; esac
+export WORKER_REPLICAS="$WORKERS"
+
 say "2. 서비스 실행 (첫 실행은 이미지 빌드로 몇 분 걸립니다)"
 docker compose up -d --build --wait --wait-timeout 300 || {
   echo
   echo "상태 확인: docker compose ps   /   로그: docker compose logs --tail=100 <서비스>" >&2
   die "서비스 시작에 실패했습니다."
 }
-ok "서비스 실행 완료"
+ok "서비스 실행 완료 (탐지 Worker ${WORKERS}개)"
 
 say "3. Redis 초기값 확인"
 RUN_ID="$(env_value FDS_RUN_ID)"; RUN_ID="${RUN_ID:-test379-v1}"
