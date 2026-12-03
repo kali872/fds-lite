@@ -138,6 +138,9 @@ services:
       dockerfile: infra/python/Dockerfile
     image: fds-lite-python:local
     restart: unless-stopped
+    # 파티션이 4개라 4개까지만 효과가 있습니다. 기본 1개, 시연은 scripts/start_demo.sh가 4개로 켭니다.
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
     command: [python, -m, services.detector.worker]
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
