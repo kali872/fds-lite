@@ -18,6 +18,9 @@
   .num{font-variant-numeric:tabular-nums}
   button{min-height:48px;padding:0 20px;border-radius:14px;border:0;background:#E5E8EB;color:#333D4B;font:600 15px inherit;font-family:inherit;cursor:pointer;transition:background .15s}
   button:hover{background:#D1D6DB}
+  .linkbtn{display:inline-flex;align-items:center;min-height:48px;padding:0 20px;border-radius:14px;background:#E5E8EB;color:#333D4B;font-weight:600;font-size:15px;text-decoration:none;white-space:nowrap;transition:background .15s}
+  .linkbtn:hover{background:#D1D6DB}
+  .linkbtn:focus-visible{outline:3px solid #90C2FF;outline-offset:2px}
   button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #90C2FF;outline-offset:2px}
   button:disabled{opacity:.45;cursor:default}
   .tabs{display:flex;gap:24px;border-bottom:1px solid var(--line)}
@@ -86,9 +89,12 @@
 </head>
 <body>
 <main>
-  <header>
-    <h1>FDS-Lite 이상거래 탐지</h1>
-    <p class="muted" id="subtitle" style="margin-top:6px;font-size:16px"></p>
+  <header class="row" style="align-items:flex-start">
+    <div>
+      <h1>FDS-Lite 이상거래 탐지</h1>
+      <p class="muted" id="subtitle" style="margin-top:6px;font-size:16px"></p>
+    </div>
+    <a id="grafana-link" class="linkbtn" href="http://127.0.0.1:13000/d/fds-overview?orgId=1&refresh=5s" target="_blank" rel="noopener">Grafana 대시보드 ↗</a>
   </header>
   <div class="tabs" role="group" aria-label="화면 모드">
     <button type="button" id="mode-explain" aria-pressed="true">설명 모드</button>
@@ -200,6 +206,8 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var fmt = function (n) { return Number(n).toLocaleString("ko-KR"); };
+  // Grafana는 같은 PC의 13000번 포트(.env의 GRAFANA_HOST_PORT 기본값). 접속한 주소(localhost/127.0.0.1)에 맞춘다.
+  $("grafana-link").href = "http://" + location.hostname + ":13000/d/fds-overview?orgId=1&refresh=5s";
   var tracing = null, traceTimer = null;
   var last = null;          // latest /api/stats
   var base = null;          // counts at the last run start (idle: follows current counts)
