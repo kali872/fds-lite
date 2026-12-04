@@ -220,3 +220,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+/data/
+
+.DS_Store
+
+# FDS-Lite ML data and trained models
+ml/data/
+ml/models/
+.venv-detector/
+

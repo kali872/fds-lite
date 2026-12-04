@@ -1,0 +1,67 @@
+{
+  "steps": [
+    {
+      "step": 1,
+      "detection": {
+        "tx_id": "paysim-v1:1",
+        "risk_score": 0.82,
+        "threshold": 0.7,
+        "is_suspicious": true,
+        "model_version": "lightgbm-v1",
+        "processed_at": "2026-11-19T06:00:00Z"
+      },
+      "transaction": {
+        "schema_version": "1.0",
+        "tx_id": "paysim-v1:1",
+        "step": 1,
+        "nameOrig": "C1305486145",
+        "nameDest": "C553264065",
+        "type": "TRANSFER",
+        "amount": 181.0,
+        "oldbalanceOrg": 181.0
+      }
+    },
+    {
+      "step": 2,
+      "detection": {
+        "tx_id": "paysim-v1:2",
+        "risk_score": 0.0,
+        "threshold": 0.7,
+        "is_suspicious": false,
+        "model_version": "lightgbm-v1",
+        "processed_at": "2026-11-19T07:00:00Z"
+      },
+      "transaction": {
+        "schema_version": "1.0",
+        "tx_id": "paysim-v1:2",
+        "step": 2,
+        "nameOrig": "C1305486146",
+        "nameDest": "C553264065",
+        "type": "PAYMENT",
+        "amount": 112.0,
+        "oldbalanceOrg": 200.0
+      }
+    },
+    {
+      "step": 3,
+      "detection": {
+        "tx_id": "paysim-v1:3",
+        "risk_score": 0.23,
+        "threshold": 0.7,
+        "is_suspicious": false,
+        "model_version": "lightgbm-v1",
+        "processed_at": "2026-11-19T08:00:00Z"
+      },
+      "transaction": {
+        "schema_version": "1.0",
+        "tx_id": "paysim-v1:3",
+        "step": 3,
+        "nameOrig": "C1305486147",
+        "nameDest": "C553264066",
+        "type": "CASH_OUT",
+        "amount": 50.0,
+        "oldbalanceOrg": 320.0
+      }
+    }
+  ]
+}

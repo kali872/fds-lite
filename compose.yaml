@@ -11,7 +11,7 @@ services:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${KAFKA_HOST_PORT:-19092}
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://127.0.0.1:${KAFKA_HOST_PORT:-19092}
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
@@ -32,6 +32,24 @@ services:
       timeout: 15s
       retries: 6
       start_period: 60s
+    networks: [fds]
+
+  kafka-init:
+    image: apache/kafka:4.1.0@sha256:bff074a5d0051dbc0bbbcd25b045bb1fe84833ec0d3c7c965d1797dd289ec88f
+    restart: "no"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-fds.transactions}
+    entrypoint: [/bin/bash, -ec]
+    command:
+      - |
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+          --create --if-not-exists --topic "$$KAFKA_TOPIC" \
+          --partitions 4 --replication-factor 1
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 \
+          --describe --topic "$$KAFKA_TOPIC"
     networks: [fds]
 
   redis:
@@ -66,8 +84,9 @@ services:
       GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD:?Set GRAFANA_DB_PASSWORD in .env}
     volumes:
       - mysql_data:/var/lib/mysql
-      - ./infra/mysql/init:/opt/fds/mysql-init:ro
-      - ./infra/mysql/entrypoint.sh:/opt/fds/mysql-entrypoint.sh:ro
+      - ./dashboard/database/init:/opt/fds/mysql-init:ro
+      - ./dashboard/database/migrations:/opt/fds/mysql-migrations:ro
+      - ./dashboard/database/entrypoint.sh:/opt/fds/mysql-entrypoint.sh:ro
     healthcheck:
       test: [CMD-SHELL, 'MYSQL_PWD="$$MYSQL_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -u "$$MYSQL_USER" "$$MYSQL_DATABASE" -Nse "SELECT 1" | grep -qx 1']
       interval: 10s
@@ -76,8 +95,133 @@ services:
       start_period: 60s
     networks: [fds]
 
+  api:
+    build:
+      context: ./dashboard/API
+    image: fds-lite-dashboard-api:local
+    restart: unless-stopped
+    environment:
+      DB_URL: "jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-fds_lite}?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true"
+      DB_USER: ${MYSQL_USER:-fds}
+      DB_PASSWORD: ${MYSQL_PASSWORD:?Copy .env.example to .env and set MYSQL_PASSWORD}
+      ALERT_URL: http://alert:8081
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-18080}:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      alert:
+        condition: service_healthy
+    networks: [fds]
+
+  alert:
+    build:
+      context: ./dashboard/alert
+    image: fds-lite-discord-alert:local
+    restart: unless-stopped
+    environment:
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      ALERT_PORT: 8081
+    expose:
+      - "8081"
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    networks: [fds]
+
+  worker:
+    build:
+      context: .
+      dockerfile: infra/python/Dockerfile
+    image: fds-lite-python:local
+    restart: unless-stopped
+    # 파티션이 4개라 4개까지만 효과가 있습니다. 기본 1개, 시연은 scripts/start_demo.sh가 4개로 켭니다.
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+    command: [python, -m, services.detector.worker]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-fds.transactions}
+      FDS_RUN_ID: ${FDS_RUN_ID:-test379-v1}
+      KAFKA_GROUP_ID: ${KAFKA_GROUP_ID:-fds-detector-test379-v1}
+      FDS_MODEL_PATH: /app/ml/models/fraud_model.joblib
+      FDS_API_URL: http://api:8080/api/data
+      FDS_API_TIMEOUT: ${FDS_API_TIMEOUT:-10}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Copy .env.example to .env and set REDIS_PASSWORD}
+    volumes:
+      - ./ml/models:/app/ml/models:ro
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+    networks: [fds]
+
+  # One-off sender: docker compose run --rm replayer --rate 100 --limit 1000
+  replayer:
+    profiles: [replay]
+    build:
+      context: .
+      dockerfile: infra/python/Dockerfile
+    image: fds-lite-python:local
+    restart: "no"
+    entrypoint: [python, services/data/replayer.py]
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TX_TOPIC: ${KAFKA_TOPIC:-fds.transactions}
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    networks: [fds]
+
+  web:
+    build:
+      context: .
+      dockerfile: infra/web/Dockerfile
+    image: fds-lite-web:local
+    restart: unless-stopped
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: ${KAFKA_TOPIC:-fds.transactions}
+      KAFKA_GROUP_ID: ${KAFKA_GROUP_ID:-fds-detector-test379-v1}
+      FDS_RUN_ID: ${FDS_RUN_ID:-test379-v1}
+      MYSQL_HOST: mysql
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-fds_lite}
+      MYSQL_USER: ${MYSQL_USER:-fds}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Copy .env.example to .env and set MYSQL_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Copy .env.example to .env and set REDIS_PASSWORD}
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-18090}:8090"
+    volumes:
+      - ./data:/app/data:ro
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    networks: [fds]
+
   grafana:
-    image: grafana/grafana:12.3.0@sha256:70d9599b186ce287be0d2c5ba9a78acb2e86c1a68c9c41449454d0fc3eeb84e8
+    image: grafana/grafana:12.3.0
     restart: unless-stopped
     ports:
       - "127.0.0.1:${GRAFANA_HOST_PORT:-13000}:3000"
@@ -94,7 +238,8 @@ services:
         condition: service_healthy
     volumes:
       - grafana_data:/var/lib/grafana
-      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./dashboard/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./dashboard/grafana/dashboards:/var/lib/grafana/dashboards/fds:ro
     healthcheck:
       test: [CMD-SHELL, "wget -q -O /dev/null http://127.0.0.1:3000/api/health"]
       interval: 10s

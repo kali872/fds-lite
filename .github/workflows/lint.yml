@@ -1,0 +1,29 @@
+name: Code checks
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Check Python and Bash syntax
+        run: |
+          python -m compileall -q services ml tests scripts dashboard
+          git ls-files -z -- '*.sh' | xargs -0 -r -n 1 bash -n
+      - name: Check dashboard and sample JSON
+        run: |
+          python -m json.tool dashboard/grafana/dashboards/fds-overview.json >/dev/null
+          python -m json.tool dashboard/pseudo-input/input_data.json >/dev/null
